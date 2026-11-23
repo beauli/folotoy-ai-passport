@@ -37,6 +37,28 @@ esp_err_t bsp_display_prepare_deep_sleep(void);
 // 故此处用 struct 形式即可,避免本头文件强行 include lvgl.h。
 struct _lv_display_t;
 
+// 显示朝向。面板物理上是 240x320,横屏靠 ST7789 的 MADCTL 换轴位实现:
+// 换轴由控制器完成,不占 CPU,也不需要第二块全屏缓冲,所以这块无 PSRAM 的板子
+// 只有这一条路是便宜的。
+// 默认竖屏:基线 demo 与各硬件验证页的布局都是按 240x320 写的,不能被一次
+// 应用层的改动连带翻转。
+typedef enum {
+    BSP_ORIENT_PORTRAIT = 0,   // 240x320
+    BSP_ORIENT_LANDSCAPE,      // 320x240
+} bsp_display_orient_t;
+
+// 设置 LVGL 的逻辑朝向,必须在【首次】bsp_lvgl_init() 之前调用:显示注册之后
+// 再改就要走 LVGL 的整屏重排与面板重新下发,注册流程没有为这种切换做过验证。
+// 显示已就绪时本函数不改状态,只返回 false(用返回值拒绝,而不是静默假装成功)。
+bool bsp_display_set_orientation(bsp_display_orient_t orient);
+
+// 当前朝向。bsp_lvgl_init() 之前返回最后一次 set 的值,之后返回实际生效值。
+bsp_display_orient_t bsp_display_orientation(void);
+
+// 取当前朝向下的【逻辑】分辨率,供应用层排版。横屏时是 320x240,不是 BSP_LCD_W/H。
+// 未初始化 LVGL 时按已设置的朝向给出目标尺寸;传 NULL 的那一项忽略不写。
+void bsp_display_size(uint16_t *width, uint16_t *height);
+
 // 启动 LVGL 与其渲染任务,返回 lv_display_t*。失败返回 NULL；display/回调注册失败
 // 回滚 display 并保留已初始化的 port，后续可重试。port 自身部分初始化失败需重启，
 // 不覆盖依赖中可能尚未退出的任务。首次初始化由单一任务串行调用。
