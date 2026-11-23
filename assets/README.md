@@ -128,16 +128,33 @@ produces everything:
 
 **Style.** Each figure is drawn as limbs and ellipses into its own small grid,
 then shaded from a three-step ramp per material (highlight, mid, shadow) and
-ringed with a one-pixel outline computed from the finished silhouette. The
-shooter and house keep the identity colours of the earlier flat art — light
-jacket, adobe wall — so that pass still reads as more detail rather than a new
-cast. The zombies instead follow the cartoon language of *Plants vs. Zombies*: a
-head about a third of the height, a heavy brow over sunken sockets with one
-pinpoint of eye left in them, an open jaw, a torn dark coat slipped off one
-shoulder over a bare chest, and near-black contours instead of the green edge the
-first sprite pass used. That is a style reference and nothing more — no shape is
-traced or copied from that game, so the artwork stays original to this
-repository. Each gun is authored once in its own column grid and used both as the
+ringed with a one-pixel outline computed from the finished silhouette. The house
+keeps the identity colour of the earlier flat art — adobe wall — so that pass
+still reads as more detail rather than a new cast. The two figures that did
+change were the ones the flat art left abstract:
+
+* The shooter is a special-forces operator, and at 20 × 28 the rank has to come
+  from shapes rather than texture: a helmet dome with a brim past the forehead
+  and a night-vision plate on it, one bright band of ballistic glass under that
+  brim, a plate carrier with a magazine pouch on the belly, and digital-camo
+  dither wherever the carrier is not. The coyote carrier is deliberately the
+  palest mass on the figure and takes over the job the old pale jacket did — an
+  operator dressed the way operators dress is a dark shape on a dark lane.
+* The zombies borrow the vocabulary of horror film in general, not of any one
+  title: a curved spine that puts the skull forward of the hips instead of on top
+  of them, two arms that leave the torso silhouette so the hands are not lost
+  against it, a chest that has eaten through its own shirt — ribs, a rot patch,
+  dried blood — bare shins under trousers torn at the hem, and an eye reduced to
+  a pinpoint in a black socket. Those are genre traits, not a character: nothing
+  is traced or copied from an existing game or film, so the artwork stays
+  original to this repository.
+
+Layer order is what keeps the corpse readable. The reaching arm is drawn *before*
+the chest, so the chest hides its inner half and only the forearm and hand stick
+out of the silhouette, while the dragging arm is a narrow torn sleeve laid *over*
+the pale torso; two bare limbs of one material merge into a single block, which is
+what the first draft of this round did. Skin then takes only a sparse rot dither —
+dense mottling reads as static at these sizes, not as decay. Each gun is authored once in its own column grid and used both as the
 shop icon and as the weapon in the held composite, so the two can never disagree;
 the silhouettes carry the detail that names them — slide and raked grip, full
 wooden stock with a turned-down bolt handle, banana magazine under a gas tube,
@@ -147,8 +164,8 @@ separates the five shop icons at a glance; `GUN_LENGTH` is the single number
 behind both the silhouette and the shoulder placement. They are also coloured as
 the real objects: `S` is gunmetal — blued or parkerized steel at `94a2b5/555f6f/262c36` —
 `W` is walnut, and `N` is the near-black polymer of a modern grip, guard and
-magazine body. The near-white steel of the first sprite pass is gone: a light
-jacket and a light gun merge into one mass at play distance, and on a real
+magazine body. The near-white steel of the first sprite pass is gone: a tan
+carrier and a light gun merge into one mass at play distance, and on a real
 firearm only one row faces the sky. The shooter's gloves moved to brown leather
 for the same reason — grey gloves sat inside the steel ramp and disappeared into
 the receiver they hold. Two finishing passes then
@@ -180,7 +197,12 @@ bullet share a row.
 rather than runtime recoloring, because LVGL's recolored-image path allocates a
 temporary draw buffer for every draw, and the LVGL pool on this page is
 deliberately small (`CONFIG_LV_MEM_SIZE_KILOBYTES = 24`). Swapping a frame is
-therefore one pointer comparison inside the per-slot write filter. The player has
+therefore one pointer comparison inside the per-slot write filter. The mix aims at
+red, not white: an ashen corpse is already close to white, so a white mix lifted
+the near-black contour into the body it is meant to separate and the hit frame
+came out as one flat salmon block. `FLASH_KEEP_BELOW` now leaves any pixel under
+that luminance untouched, which is what keeps sockets, wounds and the outline
+black while everything lit turns red. The player has
 no tinted frame at all: a single tinted body could not also carry whichever of
 the five guns is equipped, so damage reads as the usual invulnerability blink —
 the sprite is hidden every other 100 ms of the window — plus the star effect the

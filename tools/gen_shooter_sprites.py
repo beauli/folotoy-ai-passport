@@ -93,32 +93,42 @@ def rgb(hex_string, alpha=255):
 
 # Materials are (highlight, mid, shadow); the outline colour is per figure.
 # The field background is dark (0x1A2230), so every mid tone has to stay well
-# above it or the figure dissolves into the lane. The shooter and house ramps keep
-# the flat-colour identity of the old rectangle art (player 0xE3E8F0, house
-# 0xA9682F). Two groups deliberately do not. The zombie ramps: the cartoon relabel
-# dropped the saturated 0x7FBE62 for a dusty grey-green, and replaced the glowing
-# eyes with sockets, which needs a near-black material of its own. The gun ramps:
-# a real firearm is blued steel, walnut and glass-filled polymer, all of which are
-# far darker than the light jacket it is held against, so gunmetal/walnut/polymer
-# read as S/W/N and the near-white "steel" of the first sprite pass is gone. What
-# stays bright on a gun is the single specular row that shine() lays on top.
+# above it or the figure dissolves into the lane. The house keeps the flat-colour
+# identity of the old rectangle art (0xA9682F). Two groups deliberately do not.
+# The zombie ramps: a film corpse is ashen, not cartoon green, so skin sits on a
+# grey ramp with a green cast and rot, dried blood and exposed rib each get a ramp
+# of their own — a wound drawn with the skin ramp reads as a shadow, not an injury.
+# The soldier ramps: the pale jacket is gone. A coyote plate carrier is now the
+# lightest mass on the figure, which is what keeps an olive-helmeted, camo-clad
+# operator off the dark field. The gun ramps: a real firearm is blued steel, walnut
+# and glass-filled polymer, all of which are far darker than the carrier it is held
+# against, so gunmetal/walnut/polymer read as S/W/N and the near-white "steel" of
+# the first sprite pass is gone. What stays bright on a gun is the single specular
+# row that shine() lays on top.
 MATERIALS = {
-    "Z": (rgb("cfdcb2"), rgb("9db078"), rgb("5f7347")),   # zombie skin, grey-green
-    "z": (rgb("b3bf9a"), rgb("7f8e64"), rgb("4b5839")),   # giant skin, darker olive
-    "Q": (rgb("736557"), rgb("4c4237"), rgb("2b251e")),   # tattered dark coat
+    "Z": (rgb("ccd3c4"), rgb("97a091"), rgb("61695c")),   # zombie skin, ashen grey-green
+    "z": (rgb("adb89f"), rgb("79846c"), rgb("4b5443")),   # giant skin, colder and darker
+    "Q": (rgb("5a606c"), rgb("3b404a"), rgb("22262d")),   # torn shirt, filthy cotton
     "O": (rgb("3a3342"), rgb("221c28"), rgb("0d0a11")),   # sunken eye socket
-    "X": (rgb("5e6e48"), rgb("47543a"), rgb("313b28")),   # creases: ribs, knuckles
-    "F": (rgb("f2f6fc"), rgb("d3dcea"), rgb("8f9cb0")),   # shooter jacket
-    "K": (rgb("ffd6ab"), rgb("e0a377"), rgb("a3714f")),   # bare skin
+    "X": (rgb("6d7a5c"), rgb("4d5840"), rgb("333b2b")),   # creases: ribs, tendons, knuckles
+    "E": (rgb("6f5c70"), rgb("4d3e4f"), rgb("2c2331")),   # necrotic rot and bruise
+    "D": (rgb("a8483c"), rgb("6f2a24"), rgb("3d1310")),   # blood, fresh over dried
+    "V": (rgb("c7ad7c"), rgb("967c55"), rgb("65523b")),   # plate carrier, coyote tan
+    "P": (rgb("a9906a"), rgb("7b684a"), rgb("524434")),   # pouches and belt, worn nylon
+    "H": (rgb("8e9973"), rgb("646d4d"), rgb("414833")),   # helmet shell, olive drab
+    "C": (rgb("7f8e68"), rgb("5c6a4a"), rgb("3d4634")),   # camo uniform
+    "c": (rgb("57654b"), rgb("3c4833"), rgb("272f22")),   # camo shadow patches
+    "G": (rgb("c3e6f7"), rgb("4d84a6"), rgb("1f3d51")),   # ballistic goggles
+    "M": (rgb("4a505c"), rgb("2c313c"), rgb("161a22")),   # balaclava, rubber, knee pads
     "J": (rgb("6f5a49"), rgb("4a3a2f"), rgb("2b211b")),   # shooter's leather gloves
-    "R": (rgb("7b7387"), rgb("4f495c"), rgb("2e2a38")),   # trousers
+    "R": (rgb("7b7387"), rgb("4f495c"), rgb("2e2a38")),   # zombie trousers
     "L": (rgb("b8905e"), rgb("82613f"), rgb("54402b")),   # leather
     "T": (rgb("e2705f"), rgb("b04a3f"), rgb("742c26")),   # roof tile
     "A": (rgb("e6bd8f"), rgb("b87b3d"), rgb("7d5127")),   # adobe wall
     "S": (rgb("94a2b5"), rgb("555f6f"), rgb("262c36")),   # gunmetal: blued/parkerized steel
     "W": (rgb("b5804a"), rgb("7c5230"), rgb("452c17")),   # walnut stock
     "N": (rgb("454a54"), rgb("2a2d34"), rgb("14161b")),   # gun polymer and furniture
-    "B": (rgb("514a5c"), rgb("312c39"), rgb("1a1720")),   # shoes, cap, foundation
+    "B": (rgb("514a5c"), rgb("312c39"), rgb("1a1720")),   # shoes, hair, foundation
     "Y": (rgb("fff0b4"), rgb("ffd25e"), rgb("e8a830")),   # brass
     "k": (rgb("f0f4fa"), rgb("c8d2e0"), rgb("8c98aa")),   # bone
     "u": (rgb("c25a52"), rgb("8e3a36"), rgb("5e2422")),   # mouth
@@ -128,11 +138,22 @@ MATERIALS = {
 
 # Damage poses are whole-figure palette shifts, so one drawing serves every frame.
 # The mix is strong on purpose: the old flat art swapped to 0xE8FFE2, and a subtle
-# tint would read as no feedback at all on the panel. Only the zombies get a tinted
+# tint would read as no feedback at all on the panel. It aims at red rather than
+# white because an ashen corpse is already close to white — mixing it toward
+# FLASH_TOWARD = white erases the ramp and the hit frame becomes a blank block,
+# while a red mix keeps every crease readable. Only the zombies get a tinted
 # frame — the shooter's damage cue is an invulnerability blink, because a single
 # tinted body could not also carry whichever gun is equipped.
-FLASH_TOWARD = rgb("fff0f4")
-FLASH_MIX = 140
+FLASH_TOWARD = rgb("ff5a3c")
+FLASH_MIX = 150
+# ... and the near-black tones are left alone. Mixing the contour as well lifts the
+# outline into the body it is supposed to separate, which is how the first film-
+# zombie hit frame came out as one flat salmon block.
+FLASH_KEEP_BELOW = 48
+
+
+def luma(color):
+    return (color[0] * 77 + color[1] * 151 + color[2] * 28) >> 8
 
 
 def mix_toward(color, toward, amount):
@@ -274,7 +295,9 @@ class Figure:
         if pose == "walk":
             result = base
         elif pose == "hit":
-            result = [[None if color is None else mix_toward(color, FLASH_TOWARD, FLASH_MIX)
+            result = [[None if color is None else
+                       (color if luma(color) < FLASH_KEEP_BELOW
+                        else mix_toward(color, FLASH_TOWARD, FLASH_MIX))
                        for color in row] for row in base]
         else:
             raise SystemExit(f"unknown pose {pose!r}")
@@ -304,88 +327,137 @@ class Figure:
         return min(xs), min(ys), max(xs), max(ys)
 
 
+def dither(f, base, alt, step=7, keep=2):
+    """Scatter one material inside another: camo patches, mottled rot.
+
+    The shading pass only knows whole materials, so a pattern has to be laid as
+    cell ids before it runs. The hash is the same kind jagged() uses, so a rerun
+    never reflows the patches, and only cells still carrying `base` are touched,
+    which keeps wounds, sockets and blood drawn earlier intact.
+    """
+    for y in range(f.h):
+        for x in range(f.w):
+            if f.ids[y][x] == base and (x * 5 + y * 3 + f.seed * 7) % step < keep:
+                f.put(x, y, alt)
+
+
 # --------------------------------------------------------------------------- figures
 
 def zombie():
-    """Shambler drawn in the cartoon language of *Plants vs. Zombies*.
+    """Shambling corpse drawn in the language of horror film, not of a cartoon.
 
-    The reference is the style, not the asset: an oversized bald head taking about
-    a third of the height, a heavy brow over sunken sockets with one pinpoint of
-    eye left in them, a jaw hanging open, a torn dark coat slipped off one
-    shoulder over a bare chest, and baggy trousers. Both arms still hang forward so
-    the silhouette reads as a threat at 18x30, and the outline is near-black brown
-    because the cartoon look depends on heavy contours rather than the green edge
-    the earlier pass used.
+    Four things sell it at 18x30: a spine curved far enough that the skull sits
+    forward of the hips instead of on top of them, two arms that leave the torso
+    silhouette so the hands are never lost against it, a chest that has eaten
+    through its own shirt -- ribs, a rot patch, dried blood -- and bare shins under
+    trousers torn at the hem. The head is gaunt rather than oversized, the eye
+    reduced to a pinpoint in a black socket, the jaw hanging slack with one tooth
+    left in it.
+
+    Layer order is the readability, not the anatomy: the reaching arm goes on
+    *before* the chest so the chest hides its inner half and only the forearm and
+    hand stick out, while the dragging arm is a dark torn sleeve laid *over* the
+    pale torso. Two bare limbs of the same material would merge into one block,
+    which is what the first draft of this figure did.
     """
     w, h = SLOT_ZOMBIE
-    f = Figure(w, h, rgb("191612"), seed=2)
-    f.rect(4, 26, 8, 28, "B")                            # front shoe
-    f.rect(11, 26, 15, 28, "B")                          # back shoe
-    f.limb(8, 21, 6, 26, 3.4, "R")                       # front leg, striding
-    f.limb(12, 21, 13, 26, 3.2, "R")                     # back leg, trailing
-    f.trapezoid(18, 8.5, 23, 7.0, "R", cx=10)            # baggy hips
-    f.jagged(22, 5, 8, "R", depth=2)                     # torn trouser hem
-    f.ellipse(9, 16, 3.9, 4.0, "Z")                      # bare chest and gut
-    f.rect(6, 15, 8, 15, "X")                            # ribs
-    f.rect(6, 17, 8, 17, "X")
-    f.trapezoid(12, 8.0, 20, 6.5, "Q", cx=12)            # coat, still on the back
-    f.jagged(19, 10, 15, "Q", depth=3)                   # ragged coat hem
-    f.rect(9, 11, 13, 12, "Q")                           # collar bunched at the neck
-    f.limb(9, 13, 3, 15, 2.6, "Z")                       # far arm, hanging forward
-    f.rect(1, 14, 4, 16, "Z")                            # far hand
-    f.rect(1, 16, 3, 16, "X")                            # spread fingers
-    f.limb(11, 14, 5, 18, 2.8, "Z")                      # near arm
-    f.rect(3, 17, 6, 19, "Z")                            # near hand
-    f.rect(3, 19, 5, 19, "X")
-    f.rect(10, 10, 12, 12, "Z")                          # neck
-    f.ellipse(8, 6.5, 4.6, 4.4, "Z")                     # oversized skull
-    f.rect(4, 4, 12, 5, "Z")                             # heavy brow
-    f.rect(4, 6, 7, 8, "O")                              # near socket
-    f.rect(9, 6, 11, 7, "O")                             # far socket
-    f.dot(5, 7, rgb("f4f6ea"))                           # what is left of the eyes
-    f.dot(10, 6, rgb("d5dbc6"))
-    f.rect(3, 9, 9, 11, "u")                             # jaw hanging open
-    f.rect(4, 9, 8, 9, "k")                              # upper teeth
-    f.dot(5, 11, rgb("dfe6d0"))                          # lower teeth
-    f.dot(8, 11, rgb("c3cbb2"))
+    f = Figure(w, h, rgb("0b0e0d"), seed=2)
+    # Legs: a shuffling stride, bare shin under a trouser torn at the hem.
+    f.rect(1, 27, 5, 29, "B")                             # front foot
+    f.rect(9, 27, 13, 29, "B")                            # back foot
+    f.limb(4, 21, 3, 27, 2.6, "Z")                        # front shin
+    f.limb(11, 21, 12, 27, 2.4, "Z")                      # back shin
+    f.rect(2, 18, 6, 21, "R")                             # front thigh
+    f.rect(9, 17, 14, 21, "R")                            # back thigh
+    f.jagged(21, 9, 14, "R", depth=3)                     # ragged trouser hem
+    f.rect(3, 24, 4, 25, "D")                              # blood down the shin
+    # Shirt is only what is left on the back: a narrow strip, so the pale torso
+    # stays the mass the eye reads and the cloth becomes a torn edge on it.
+    f.trapezoid(12, 5.5, 20, 4.0, "Q", cx=14)
+    f.jagged(19, 12, 16, "Q", depth=3)
+    # Far arm reaching, under the chest, so only its outer half shows.
+    f.limb(9, 13, 2, 11.5, 2.2, "Z")
+    f.rect(0, 11, 3, 13, "Z")                              # far hand
+    f.rect(0, 14, 2, 15, "X")                              # ... fingers dangling
+    f.rect(0, 12, 1, 13, "D")                              # ... and the blood on it
+    f.ellipse(7, 15.5, 4.6, 5.0, "Z")                       # chest and gut
+    f.rect(4, 13, 9, 13, "X")                              # ribs through torn cloth
+    f.rect(4, 15, 9, 15, "X")
+    f.rect(5, 17, 9, 17, "X")
+    f.rect(9, 18, 11, 20, "E")                             # rot on the flank
+    f.rect(3, 12, 6, 12, "D")                              # blood at the collarbone
+    # Near arm: a thin torn sleeve over the torso, bare fist off the end of it.
+    f.limb(11, 15, 6, 19, 1.8, "Q")
+    f.ellipse(5, 20, 1.9, 1.7, "Z")                         # near hand
+    f.rect(4, 21, 6, 22, "X")                              # knuckles
+    f.rect(5, 19, 6, 20, "D")                              # blood on the fist
+    # Neck and skull, shoved forward on the curved back.
+    f.rect(8, 9, 11, 12, "Z")                              # sinewy neck
+    f.ellipse(5.5, 5, 4.0, 4.0, "Z")                       # gaunt skull
+    f.rect(6, 1, 9, 2, "B")                                # hair left on the crown
+    f.rect(3, 2, 4, 3, "B")                                # ... and one matted patch
+    f.rect(2, 3, 4, 5, "O")                                # near socket
+    f.rect(6, 3, 8, 4, "O")                                # far socket
+    f.dot(3, 4, rgb("eef2e6"))                             # what is left of the eyes
+    f.dot(7, 3, rgb("cfd8c8"))
+    f.rect(1, 6, 5, 8, "u")                                # jaw hanging slack
+    f.rect(2, 6, 4, 6, "k")                                # upper teeth
+    f.dot(3, 8, rgb("dfe6d0"))                             # lower teeth
+    f.dot(2, 9, rgb("6f2a24"))                             # blood under the chin
+    dither(f, "Z", "E", step=13, keep=1)                   # sparse mottling only
     return f
 
 
 def giant():
-    """The same cartoon voice at 26x36: heavier brow, bare gut, coat only on the
-    shoulders, and two big fists hanging forward."""
+    """The same film voice at 26x36: a heavier corpse, gut split open, one arm
+    dragging low and one reaching high, trousers torn below the knee. The extra
+    rows go into mass rather than height, so it still reads as the same creature
+    grown big instead of a different monster."""
     w, h = SLOT_GIANT
-    f = Figure(w, h, rgb("17140f"), seed=5, materials={"Z": MATERIALS["z"]})
+    f = Figure(w, h, rgb("0a0d0c"), seed=5, materials={"Z": MATERIALS["z"]})
     u, v = h / 36.0, w / 26.0
-    f.rect(3 * v, 31 * u, 11 * v, 34 * u, "B")                # flat feet
-    f.rect(14 * v, 31 * u, 22 * v, 34 * u, "B")
-    f.limb(8 * v, 23 * u, 7 * v, 31 * u, 5.2, "R")            # stumpy legs
-    f.limb(18 * v, 23 * u, 19 * v, 31 * u, 5.2, "R")
-    f.trapezoid(19 * u, 15 * v, 25 * u, 12 * v, "R", cx=13 * v)   # baggy trousers
-    f.jagged(24 * u, 6 * v, 11 * v, "R", depth=3)
-    f.ellipse(12 * v, 18 * u, 7.2 * v, 5.4 * u, "Z")          # gut
-    f.rect(7 * v, 16 * u, 11 * v, 16 * u, "X")                # ribs
-    f.rect(7 * v, 18 * u, 11 * v, 18 * u, "X")
-    f.trapezoid(11 * u, 17 * v, 21 * u, 13 * v, "Q", cx=16 * v)   # coat off the front
-    f.jagged(20 * u, 12 * v, 21 * v, "Q", depth=4)
-    f.rect(9 * v, 10 * u, 18 * v, 12 * u, "Q")                # collar
-    f.limb(8 * v, 13 * u, 4 * v, 19 * u, 5.0, "Z")            # far arm
-    f.ellipse(4 * v, 21 * u, 2.8 * v, 2.6 * u, "Z")           # far fist
-    f.rect(2 * v, 22 * u, 5 * v, 22 * u, "X")                 # knuckles
-    f.limb(18 * v, 14 * u, 21 * v, 19 * u, 5.0, "Z")          # near arm
-    f.ellipse(21 * v, 21 * u, 2.8 * v, 2.6 * u, "Z")
-    f.rect(19 * v, 22 * u, 23 * v, 22 * u, "X")
-    f.rect(11 * v, 9 * u, 15 * v, 12 * u, "Z")                # thick neck
-    f.ellipse(13 * v, 6 * u, 6.2 * v, 5.2 * u, "Z")           # huge skull
-    f.rect(7 * v, 4 * u, 19 * v, 5.5 * u, "Z")                # brow band
-    f.rect(8 * v, 6 * u, 11 * v, 8 * u, "O")                  # sockets
-    f.rect(15 * v, 6 * u, 18 * v, 8 * u, "O")
-    f.dot(9.5 * v, 7 * u, rgb("f4f6ea"))
-    f.dot(16.5 * v, 7 * u, rgb("d5dbc6"))
-    f.rect(9 * v, 10 * u, 17 * v, 12 * u, "u")                # jaw hanging open
-    f.rect(10 * v, 10 * u, 16 * v, 10.5 * u, "k")             # upper teeth
-    for x in (11, 14):
-        f.dot(x * v, 12 * u, rgb("e8e0cc"))                   # lower tusks
+    # Legs: thick bare shins under a trouser torn at the hem.
+    f.rect(3 * v, 32 * u, 11 * v, 35 * u, "B")                # flat feet
+    f.rect(15 * v, 32 * u, 23 * v, 35 * u, "B")
+    f.limb(8 * v, 24 * u, 6 * v, 32 * u, 4.6, "Z")
+    f.limb(18 * v, 24 * u, 20 * v, 32 * u, 4.4, "Z")
+    f.rect(4 * v, 21 * u, 12 * v, 25 * u, "R")                # front thigh
+    f.rect(14 * v, 20 * u, 22 * v, 25 * u, "R")               # back thigh
+    f.jagged(25 * u, 14 * v, 22 * v, "R", depth=3)
+    f.rect(6 * v, 27 * u, 8 * v, 30 * u, "D")                 # blood down the shin
+    # Shirt is the strip left on the back, gut dropped forward out of it.
+    f.trapezoid(12 * u, 10 * v, 23 * u, 7 * v, "Q", cx=19.5 * v)
+    f.jagged(21 * u, 16 * v, 23 * v, "Q", depth=3)
+    # Far arm reaching, under the gut, so only its outer half shows.
+    f.limb(11 * v, 12 * u, 3 * v, 15 * u, 4.4, "Z")
+    f.ellipse(2 * v, 17 * u, 2.8 * v, 2.6 * u, "Z")           # far fist
+    f.rect(0 * v, 18 * u, 4 * v, 18 * u, "X")                 # knuckles
+    f.ellipse(10 * v, 17 * u, 7.4 * v, 6.2 * u, "Z")          # chest and gut
+    f.rect(5 * v, 14 * u, 13 * v, 14 * u, "X")                # ribs
+    f.rect(5 * v, 16 * u, 13 * v, 16 * u, "X")
+    f.rect(11 * v, 18 * u, 15 * v, 21 * u, "E")               # rot across the flank
+    f.rect(6 * v, 19 * u, 9 * v, 21 * u, "D")                 # blood on the belly
+    f.rect(4 * v, 12 * u, 8 * v, 12 * u, "D")                 # blood on the chest
+    # Near arm: a thin torn sleeve over the gut, bare fist dragging off the end.
+    f.limb(13 * v, 15 * u, 6 * v, 22 * u, 3.0, "Q")
+    f.ellipse(5 * v, 24 * u, 3.0 * v, 2.8 * u, "Z")           # near fist
+    f.rect(3 * v, 25 * u, 7 * v, 25 * u, "X")
+    f.rect(4 * v, 23 * u, 6 * v, 24 * u, "D")                 # ... and the blood on it
+    # Neck and skull, shoved forward on the hunch.
+    f.rect(10 * v, 8 * u, 15 * v, 12 * u, "Z")                # thick neck
+    f.ellipse(8 * v, 5.5 * u, 5.6 * v, 5.0 * u, "Z")          # skull
+    f.rect(8 * v, 1 * u, 13 * v, 2 * u, "B")                  # hair left on the crown
+    f.rect(4 * v, 2 * u, 6 * v, 3 * u, "B")                   # ... and one matted patch
+    f.rect(4 * v, 4 * u, 7 * v, 6 * u, "O")                   # sockets
+    f.rect(9 * v, 3 * u, 12 * v, 5 * u, "O")
+    f.dot(5 * v, 5 * u, rgb("eef2e6"))
+    f.dot(10 * v, 4 * u, rgb("cfd8c8"))
+    f.rect(4 * v, 7 * u, 9 * v, 10 * u, "u")                  # slack jaw
+    f.rect(5 * v, 7 * u, 8 * v, 7.5 * u, "k")                 # upper teeth
+    for x in (6, 8):
+        f.dot(x * v, 10 * u, rgb("e8e0cc"))                   # lower teeth
+    f.dot(5 * v, 11 * u, rgb("6f2a24"))                       # blood under the chin
+    dither(f, "Z", "E", step=11, keep=1)                      # sparse mottling only
     return f
 
 
@@ -396,29 +468,44 @@ SHOOTER_HANDS = (14, 13, 19, 19)
 
 
 def shooter():
-    """Ready stance, facing right at the incoming lane: forward lean, hands out."""
+    """Special-forces operator in a ready stance, facing right at the incoming lane.
+
+    At 20x28 the rank has to be read from shapes, not from texture, so four of them
+    do the work: a helmet dome with a brim over the eyes and an NVG plate on the
+    forehead, a bright band of ballistic glass under that brim, a plate carrier with
+    a pouch block on the belly, and digital-camo dither wherever the carrier is not.
+    The carrier is the palest mass on the figure and takes the job the old jacket
+    did -- an operator dressed as he actually dresses is a dark shape on a dark
+    lane. Hands keep their old rows so the gun still lands on the grip and forend.
+    """
     w, h = SLOT_PLAYER
-    f = Figure(w, h, rgb("1b2739"), seed=9)
+    f = Figure(w, h, rgb("141b26"), seed=9)
     u, v = h / 28.0, w / 20.0
-    f.limb(9.5 * v, 18 * u, 7.5 * v, 24 * u, 3.0, "R")        # back leg
-    f.limb(11.5 * v, 18 * u, 13.5 * v, 23 * u, 3.0, "R")      # front leg
+    f.limb(9.5 * v, 18 * u, 7.5 * v, 24 * u, 3.0, "C")        # back leg
+    f.limb(11.5 * v, 18 * u, 13.5 * v, 23 * u, 3.0, "C")      # front leg
     f.rect(4 * v, 24 * u, 10 * v, 26 * u, "B")                # boots
     f.rect(11 * v, 23 * u, 17 * v, 25 * u, "B")
-    f.trapezoid(11 * u, 9.5 * v, 19 * u, 7 * v, "F", cx=10 * v)
-    f.ellipse(10 * v, 15 * u, 4.2 * v, 4.4 * u, "F")          # chest
-    f.rect(4 * v, 12 * u, 6.4 * v, 17.5 * u, "L")             # backpack
-    f.rect(6 * v, 12.5 * u, 7 * v, 18 * u, "L")               # strap
-    f.rect(8 * v, 11 * u, 12 * v, 12 * u, "L")                # collar
-    f.limb(11 * v, 13 * u, 16 * v, 15.2 * u, 2.8, "F")        # rear arm
-    f.limb(10 * v, 15.6 * u, 15.5 * v, 16.6 * u, 2.6, "F")    # support arm
+    f.rect(12 * v, 20 * u, 14 * v, 21 * u, "M")               # knee pad, front leg
+    f.trapezoid(11 * u, 10 * v, 19 * u, 7.5 * v, "V", cx=10 * v)
+    f.ellipse(10 * v, 15 * u, 4.2 * v, 4.4 * u, "V")          # chest under the carrier
+    f.rect(6 * v, 11 * u, 13 * v, 12.5 * u, "V")              # shoulder yoke
+    f.rect(11 * v, 17 * u, 14 * v, 19.5 * u, "P")             # magazine pouch, front
+    f.rect(5 * v, 12 * u, 6.5 * v, 16.5 * u, "P")             # radio pack at the back
+    f.limb(11 * v, 13 * u, 16 * v, 15.2 * u, 2.8, "C")        # rear arm to the grip
+    f.limb(10 * v, 15.6 * u, 15.5 * v, 16.6 * u, 2.6, "C")    # support arm to the forend
     hx0, hy0, hx1, hy1 = SHOOTER_HANDS
     f.rect((hx0 + 1) * v, (hy0 + 1) * u, (hx1 - 2) * v, (hy0 + 3) * u, "J")   # rear hand, grip
     f.rect((hx0 + 2) * v, (hy0 + 3) * u, (hx1 - 1) * v, (hy1 - 1) * u, "J")   # front hand, forend
-    f.rect(9 * v, 9 * u, 11.5 * v, 10.5 * u, "K")             # neck
-    f.ellipse(10.4 * v, 6 * u, 4.0 * v, 4.2 * u, "K")         # head
-    f.ellipse(10.4 * v, 4.2 * u, 4.3 * v, 3.0 * u, "B")       # cap
-    f.rect(10 * v, 3.2 * u, 15 * v, 4.6 * u, "B")             # visor, toward lane
-    f.dot(12.4 * v, 6.6 * u, rgb("2b3242"))                   # eye
+    f.rect(9 * v, 9 * u, 11.5 * v, 11 * u, "M")               # neck wrapped in cloth
+    f.ellipse(10.6 * v, 8.8 * u, 3.4 * v, 2.6 * u, "M")       # lower face and balaclava
+    f.ellipse(10.4 * v, 5 * u, 4.6 * v, 4.0 * u, "H")         # helmet dome
+    f.rect(11 * v, 6 * u, 17 * v, 7 * u, "H")                 # brim past the forehead
+    f.rect(13 * v, 3 * u, 15 * v, 5 * u, "S")                 # night-vision mount
+    f.dot(14 * v, 3 * u, GLINT)
+    f.rect(10 * v, 8 * u, 15 * v, 9 * u, "G")                 # ballistic goggles
+    f.dot(14 * v, 8 * u, GLINT)                               # ... with one specular
+    f.rect(8 * v, 8 * u, 9 * v, 9 * u, "M")                   # ... held by a strap
+    dither(f, "C", "c", step=8, keep=2)                       # digital camo
     return f
 
 
@@ -782,15 +869,15 @@ def death_puff():
     """Rot breaking apart and rising, so it never reads as a pile on the ground."""
     w, h = SLOT_FX
     f = Figure(w, h, rgb("000000", 0), seed=37,
-               materials={"P": (rgb("8fbe7a", 205), rgb("5f8a55", 160),
-                                rgb("3c5a38", 115))})
+               materials={"P": (rgb("a3ad9c", 205), rgb("6f7a6c", 160),
+                                rgb("464f48", 115))})
     base = h - 7
     for cx, r in ((5, 3.2), (11, 4.0), (17, 3.4), (21, 2.4)):
         f.ellipse(cx, base, r, r * 0.7, "P")
     for cx, cy, r in ((8, base - 6, 2.6), (15, base - 9, 2.2), (20, base - 4, 1.8)):
         f.ellipse(cx, cy, r, r, "P")
-    f.dot(6, 2, rgb("6f9a63", 150))                    # rising bits
-    f.dot(13, 1, rgb("6f9a63", 105))
+    f.dot(6, 2, rgb("7f8b7a", 150))                    # rising bits
+    f.dot(13, 1, rgb("7f8b7a", 105))
     return f
 
 
@@ -1068,7 +1155,7 @@ def render_mock(sprites, path):
     held_top = lane_bottom(1) - SG_LANE_H // 2 - len(held) // 2
     field.blit(held, HELD_ORIGIN_X, held_top)
     barrel_y = held_top + HELD_HAND_Y
-    for kind, lane, zx in (("spr_zombie", 0, 214), ("spr_zombie_hit", 1, 258),
+    for kind, lane, zx in (("spr_zombie", 0, 236), ("spr_zombie_hit", 1, 258),
                            ("spr_giant", 2, 288)):
         grid = grids[kind]
         field.blit(grid, zx, lane_bottom(lane) - 5 - len(grid))
@@ -1077,7 +1164,7 @@ def render_mock(sprites, path):
                    barrel_y - len(grids["spr_bullet"]) // 2)
     field.blit(grids["spr_muzzle"], SG_MUZZLE_X - MUZZLE_FLASH_X,
                barrel_y - len(grids["spr_muzzle"]) // 2)
-    field.blit(grids["spr_spark"], 206, SG_LANE_TOP + 16)
+    field.blit(grids["spr_spark"], 198, SG_LANE_TOP + 16)
     field.blit(grids["spr_death"], 150, lane_bottom(2) - 24)
     field.blit(grids["spr_ouch"], SG_HOUSE_X + 2, SG_LANE_TOP + 30)
 
