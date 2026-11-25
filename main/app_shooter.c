@@ -125,6 +125,8 @@ static lv_obj_t *s_house;
 static lv_obj_t *s_player;                          // 身体 + 当前装备的那把枪,一张图
 static lv_obj_t *s_zombie[SG_POOL_ZOMBIES][2];      // 0=贴图 1=血条
 static lv_obj_t *s_bullet[SG_POOL_BULLETS];
+static lv_obj_t *s_barrel[SG_POOL_HAZARDS];          // 滚筒:打不坏,所以没有血条
+static lv_obj_t *s_card[SG_POOL_CARDS];              // 飘过来的卡片,吃到才消失
 static lv_obj_t *s_fx[SG_POOL_FX][2];               // 0=特效贴图 1=飘字/色块
 static lv_obj_t *s_banner;
 static lv_obj_t *s_cell[SG_WPN_COUNT];
@@ -133,6 +135,8 @@ static lv_obj_t *s_cell_price[SG_WPN_COUNT];
 
 static slot_state_t s_zst[SG_POOL_ZOMBIES];
 static slot_state_t s_bst[SG_POOL_BULLETS];
+static slot_state_t s_hst[SG_POOL_HAZARDS];
+static slot_state_t s_cst[SG_POOL_CARDS];
 static slot_state_t s_xst[SG_POOL_FX];
 static int16_t s_player_y = -1;
 static const lv_image_dsc_t *s_player_src;   // 上一次真正写进 image 的贴图
@@ -189,8 +193,16 @@ static lv_obj_t *make_label(lv_obj_t *parent, const lv_font_t *font, uint32_t co
     lv_obj_t *label = lv_label_create(parent);
     lv_obj_set_style_text_font(label, font, 0);
     lv_obj_set_style_text_color(label, lv_color_hex(color), 0);
+    // 影子是按页从头复用的,而 LVGL 的新 label 自带 "Text" 占位:槽位不清空的话,
+    // 重建战场页时武器名和价格跟上一局同字同槽,set_text 直接 return,屏幕上就留下
+    // 那两行 "Text"。所以发槽位的同时把文字一起归零,别让两者各说各话。
     if (s_text_used < TEXT_SLOTS) {
-        lv_obj_set_user_data(label, s_text_shadow[s_text_used++]);
+        char *shadow = s_text_shadow[s_text_used++];
+        shadow[0] = '\0';
+        lv_obj_set_user_data(label, shadow);
+        lv_label_set_text_static(label, shadow);
+    } else {
+        lv_label_set_text(label, "");
     }
     return label;
 }
@@ -398,6 +410,8 @@ static void play_build(void)
     s_text_used = 0;
     memset(s_zst, 0, sizeof(s_zst));
     memset(s_bst, 0, sizeof(s_bst));
+    memset(s_hst, 0, sizeof(s_hst));
+    memset(s_cst, 0, sizeof(s_cst));
     memset(s_xst, 0, sizeof(s_xst));
     memset(s_fx_ttl, 0, sizeof(s_fx_ttl));
     for (int i = 0; i < SG_POOL_FX; i++) s_fx_kind[i] = SG_FX_KIND_COUNT;
@@ -460,7 +474,22 @@ static void play_build(void)
         s_bullet[i] = b;
     }
 
-    // 特效槽:贴图管火闪、火星、尘团、疼号,label 管 "+2" 飘字和买卖的色块。
+    // 滚筒与卡片:各一张贴图,尺寸就是引擎那张表里的碰撞盒,所以同步时只挪不改大小。
+    // 两者都不带血条:滚筒打不坏,卡片是被吃的而不是被打的。
+    for (int i = 0; i < SG_POOL_HAZARDS; i++) {
+        lv_obj_t *img = lv_image_create(s_play_scr);
+        lv_image_set_src(img, &spr_barrel);
+        show_obj(img, false);
+        s_barrel[i] = img;
+    }
+    for (int i = 0; i < SG_POOL_CARDS; i++) {
+        lv_obj_t *img = lv_image_create(s_play_scr);
+        lv_image_set_src(img, &spr_card_fire);
+        show_obj(img, false);
+        s_card[i] = img;
+    }
+
+    // 特效槽:贴图管火闪、火星、尘团、疼号,label 管 "+2" 与吃卡的飘字、买卖的色块。
     for (int i = 0; i < SG_POOL_FX; i++) {
         lv_obj_t *img = lv_image_create(s_play_scr);
         lv_image_set_src(img, &spr_spark);
@@ -747,8 +776,15 @@ static void sync_hud(void)
     char text[TEXT_BYTES];
     snprintf(text, sizeof(text), "$%u", s_game.money);
     set_text(s_money, text);
-    snprintf(text, sizeof(text), "第%u关 %u/%u", s_game.level,
-             s_game.wave_spawned, s_game.wave_total);
+    // 火力卡生效时把剩余秒数接在同一行后面:HUD 只有这一行,再多开一个对象就挤到血条。
+    if (s_game.fire_ms > 0) {
+        snprintf(text, sizeof(text), "第%u关 %u/%u 攻%u", s_game.level,
+                 s_game.wave_spawned, s_game.wave_total,
+                 (unsigned)((s_game.fire_ms + 999u) / 1000u));
+    } else {
+        snprintf(text, sizeof(text), "第%u关 %u/%u", s_game.level,
+                 s_game.wave_spawned, s_game.wave_total);
+    }
     set_text(s_status, text);
 
     uint8_t bits = 0;
@@ -883,7 +919,71 @@ static void sync_bullets(void)
     }
 }
 
-// 特效贴图:火闪、火星、尘团、疼号各一张。买卖三种反馈仍然是色块,返回 NULL。
+// 滚筒只有一帧:它靠"比僵尸快 + 打不坏"来区分,不靠动画。
+static void sync_hazards(void)
+{
+    for (int i = 0; i < SG_POOL_HAZARDS; i++) {
+        const sg_hazard_t *hz = &s_game.hazards[i];
+        slot_state_t *st = &s_hst[i];
+        if (!hz->alive) {
+            if (st->shown) {
+                st->shown = false;
+                show_obj(s_barrel[i], false);
+            }
+            continue;
+        }
+        if (!st->shown) {
+            st->shown = true;
+            show_obj(s_barrel[i], true);
+        }
+        const int16_t x = SG_POS_TO_PX(hz->x);
+        const int16_t cy = sg_lane_y(hz->lane);
+        if (st->x != x) {
+            st->x = x;
+            lv_obj_set_x(s_barrel[i], x);
+        }
+        if (st->y != cy) {
+            st->y = cy;
+            lv_obj_set_y(s_barrel[i], cy - sg_hazard_info(hz->type)->h / 2);
+        }
+    }
+}
+
+// 卡片两种贴图按 type 选,而 type 是掉落那一刻由引擎掷出来的,UI 不再掷一次。
+static void sync_cards(void)
+{
+    for (int i = 0; i < SG_POOL_CARDS; i++) {
+        const sg_card_t *c = &s_game.cards[i];
+        slot_state_t *st = &s_cst[i];
+        if (!c->alive) {
+            if (st->shown) {
+                st->shown = false;
+                show_obj(s_card[i], false);
+            }
+            continue;
+        }
+        // 槽位从死到活 = 换了一张卡:贴图按新的 type 重设一次。
+        if (!st->shown || st->type != (uint8_t)(c->type + 1)) {
+            st->shown = true;
+            st->type = (uint8_t)(c->type + 1);
+            lv_image_set_src(s_card[i],
+                             c->type == SG_CARD_HEAL ? &spr_card_heal : &spr_card_fire);
+            show_obj(s_card[i], true);
+        }
+        const int16_t x = SG_POS_TO_PX(c->x);
+        const int16_t cy = sg_lane_y(c->lane);
+        if (st->x != x) {
+            st->x = x;
+            lv_obj_set_x(s_card[i], x);
+        }
+        if (st->y != cy) {
+            st->y = cy;
+            lv_obj_set_y(s_card[i], cy - sg_card_info(c->type)->h / 2);
+        }
+    }
+}
+
+// 特效贴图:火闪、火星、尘团、疼号各一张。买卖与吃卡仍然是文字,返回 NULL。
 static const lv_image_dsc_t *fx_sprite(sg_fx_kind_t kind)
 {
     switch (kind) {
@@ -920,17 +1020,31 @@ static void sync_fx(void)
         s_fx_kind[i] = (uint8_t)f->kind;
 
         const lv_image_dsc_t *art = fx_sprite(f->kind);
-        const bool text = (f->kind == SG_FX_DEATH);
+        // 三种飘字:僵尸落地的 "+2/+5"、火力卡的 "攻x2"、回血卡的 "+1血"。
+        // "滚""筒""力"三个字都不在字库子集里,所以飘字只借用"攻""血"这两个有的字,
+        // 剩下的意思交给贴图本身去说。
+        const bool text = (f->kind == SG_FX_DEATH || f->kind == SG_FX_CARD_FIRE ||
+                           f->kind == SG_FX_CARD_HEAL);
         const bool block = (f->kind == SG_FX_BUY || f->kind == SG_FX_EQUIP ||
                             f->kind == SG_FX_DENY);
         uint32_t color = C_SELECT;
         const char *label = "";
         int16_t w = 0, h = 0;
         if (text) {
-            color = C_DEATH;
-            w = 24;
             h = 16;
-            label = f->money >= 5 ? "+5" : "+2";
+            if (f->kind == SG_FX_CARD_FIRE) {
+                w = 36;                                   // "攻x2" 三个字符的最宽一档
+                color = C_SELECT;
+                label = "攻x2";
+            } else if (f->kind == SG_FX_CARD_HEAL) {
+                w = 36;
+                color = C_PRICE;
+                label = "+1血";
+            } else {
+                w = 24;
+                color = C_DEATH;
+                label = f->money >= 5 ? "+5" : "+2";
+            }
         } else if (block) {
             color = (f->kind == SG_FX_BUY) ? C_PRICE :
                     (f->kind == SG_FX_EQUIP ? C_SELECT : C_DENY);
@@ -1030,6 +1144,8 @@ static void render(void)
     sync_player();
     sync_zombies();
     sync_bullets();
+    sync_hazards();
+    sync_cards();
     sync_fx();
     sync_shop();
     sync_banner();
@@ -1133,7 +1249,8 @@ static void shooter_task(void *arg)
                 } else {
                     s_over_handled = false;   // 再来一局后重新等待下一次结束
                 }
-                render();
+                // 上面刚切到失败页时战场对象已经删完了,这一帧再照 HUD 指针画就是踩释放后的内存。
+                if (s_page == PAGE_PLAY) render();
             } else if (s_page == PAGE_OVER) {
                 // 红闪计时:dt 一定小于 65535 但相减会下溢,所以按老规矩夹零。
                 if (s_over_flash_ms > dt_ms) s_over_flash_ms = (uint16_t)(s_over_flash_ms - dt_ms);

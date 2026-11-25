@@ -33,6 +33,12 @@ extern const lv_image_dsc_t spr_spark;
 extern const lv_image_dsc_t spr_death;
 /* 老家被啃的疼号。 24x24 */
 extern const lv_image_dsc_t spr_ouch;
+/* 滚筒:横躺的铁桶正面,只有换车道能躲。 20x20 */
+extern const lv_image_dsc_t spr_barrel;
+/* 火力卡:火苗图案,不含任何字形。 14x18 */
+extern const lv_image_dsc_t spr_card_fire;
+/* 回血卡:十字图案。 14x18 */
+extern const lv_image_dsc_t spr_card_heal;
 /* 手枪商店图标(枪口朝右)。 40x14 */
 extern const lv_image_dsc_t spr_wpn_pistol;
 /* 步枪商店图标(枪口朝右)。 40x14 */

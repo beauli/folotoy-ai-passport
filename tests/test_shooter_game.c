@@ -53,6 +53,54 @@ static void block_spawns(sg_game_t *g)
     g->wave_spawned = g->wave_total;
 }
 
+static void block_barrels(sg_game_t *g)
+{
+    // 同理,把滚筒那条独立时钟顶满:uint16_t 存不下 65535 加 dt 的中间值但容得下 60000,
+    // 一帧最多扣 60,所以判定类测试里不会有任何一只自己滚进来。
+    g->hazard_ms = 60000;
+}
+
+static sg_hazard_t *place_barrel(sg_game_t *g, uint8_t lane, int16_t x_px, int16_t speed)
+{
+    for (int i = 0; i < SG_POOL_HAZARDS; i++) {
+        sg_hazard_t *h = &g->hazards[i];
+        if (h->alive) continue;
+        h->x = SG_PX_TO_POS(x_px);
+        h->lane = lane;
+        h->speed = speed;
+        h->type = SG_HZ_BARREL;
+        h->alive = true;
+        return h;
+    }
+    return NULL;
+}
+
+static sg_card_t *place_card(sg_game_t *g, sg_card_type_t type, uint8_t lane,
+                             int16_t x_px)
+{
+    for (int i = 0; i < SG_POOL_CARDS; i++) {
+        sg_card_t *c = &g->cards[i];
+        if (c->alive) continue;
+        c->x = SG_PX_TO_POS(x_px);
+        c->lane = lane;
+        c->type = type;
+        c->alive = true;
+        return c;
+    }
+    return NULL;
+}
+
+// 打死一只:摆个 1 血的目标再压一发在它碰撞盒里,一帧就结算。连杀类测试要重复很多次。
+static bool kill_one(sg_game_t *g, uint8_t lane)
+{
+    sg_zombie_t *z = place(g, SG_Z_NORMAL, lane, 200, 1);
+    if (!z) return false;
+    z->speed = 0;
+    if (!place_bullet(g, lane, 205, 1, 260)) return false;
+    frames(g, 1, 10);
+    return !z->alive;
+}
+
 static void test_geometry(void)
 {
     assert(SG_FIELD_W == 320 && SG_FIELD_H == 240);
@@ -111,10 +159,16 @@ static void test_zombie_table_is_the_user_spec(void)
     const sg_zombie_info_t *normal = sg_zombie_info(SG_Z_NORMAL);
     const sg_zombie_info_t *giant = sg_zombie_info(SG_Z_GIANT);
     assert(normal && giant);
-    assert(normal->hp == 5);
-    assert(normal->reward == 2);            // 杀一只普通僵尸 +2 元
-    assert(giant->hp == 10);                // 巨人 10 格血
-    assert(giant->reward == 5);
+    assert(normal->base_hp == 3);           // 开局手枪三枪一个
+    assert(normal->hp_step == 1);           // 每 3 关 +1 格
+    assert(normal->hp_cap == 9);            // 涨到 9 就停
+    assert(normal->base_reward == 2);       // 起步一只 +2 元
+    assert(normal->reward_cap == 5);
+    assert(giant->base_hp == 6);            // 巨人血是普通的双倍
+    assert(giant->hp_step == 2);
+    assert(giant->hp_cap == 18);
+    assert(giant->base_reward == 4);        // 报酬也是双倍
+    assert(giant->reward_cap == 10);
     assert(giant->first_level == 5);        // 第 5 关起登场
     assert(giant->base_speed < normal->base_speed);   // 更厚但更慢
 }
@@ -129,9 +183,28 @@ static void test_difficulty_ladder(void)
     assert(sg_tier_of(21) == 2);
     assert(sg_tier_of(0) == 0);   // 关卡不会真的是 0,夹住只是防越界
 
-    // 用户规则:血量固定,难度只靠刷怪密度、速度和巨人概率拉开,不再靠血条。
-    assert(sg_zombie_hp(SG_Z_NORMAL) == 5);
-    assert(sg_zombie_hp(SG_Z_GIANT) == 10);
+    // 用户规则:前期两三枪一个,之后每 3 关 +1 格血逐渐变硬,涨到顶就停。
+    assert(sg_hp_step_of(1) == 0 && sg_hp_step_of(3) == 0);
+    assert(sg_hp_step_of(4) == 1);
+    assert(sg_zombie_hp(SG_Z_NORMAL, 1) == 3);    // 开局手枪 3 枪
+    assert(sg_zombie_hp(SG_Z_NORMAL, 4) == 4);
+    assert(sg_zombie_hp(SG_Z_NORMAL, 10) == 6);
+    assert(sg_zombie_hp(SG_Z_NORMAL, 19) == 9);   // 到这就封顶,不会无限厚
+    assert(sg_zombie_hp(SG_Z_NORMAL, 255) == 9);
+    assert(sg_zombie_hp(SG_Z_GIANT, 1) == 6);     // 巨人始终双倍
+    assert(sg_zombie_hp(SG_Z_GIANT, 19) == 18);
+    assert(sg_zombie_hp(SG_Z_GIANT, 255) == 18);
+
+    // 血更厚也更多钱:普通 2→5,巨人 4→10,不会出现"越打越亏"。
+    assert(sg_zombie_reward(SG_Z_NORMAL, 1) == 2);
+    assert(sg_zombie_reward(SG_Z_NORMAL, 7) == 3);
+    assert(sg_zombie_reward(SG_Z_NORMAL, 19) == 5);
+    assert(sg_zombie_reward(SG_Z_NORMAL, 255) == 5);
+    assert(sg_zombie_reward(SG_Z_GIANT, 1) == 4);
+    assert(sg_zombie_reward(SG_Z_GIANT, 19) == 10);
+    // 巨人第 5 关刚登场时是 8 血 5 元,和上一版的数值衔接得上。
+    assert(sg_zombie_hp(SG_Z_GIANT, 5) == 8);
+    assert(sg_zombie_reward(SG_Z_GIANT, 5) == 5);
 
     // 刷得更快:每档 ×0.92,并且有地板值。
     assert(sg_spawn_interval_ms(1) == 1600);
@@ -155,6 +228,26 @@ static void test_difficulty_ladder(void)
     assert(sg_giant_chance_pct(4) == 0);
     assert(sg_giant_chance_pct(5) == 10);
     assert(sg_giant_chance_pct(255) == 40);
+}
+
+static void test_hp_ramp_only_goes_up(void)
+{
+    // 阶梯只能往上走,不能在第 4 关突然掉回最好打的那一档。
+    for (uint8_t level = 2; level <= 60; level++) {
+        assert(sg_zombie_hp(SG_Z_NORMAL, level) >= sg_zombie_hp(SG_Z_NORMAL, level - 1));
+        assert(sg_zombie_hp(SG_Z_NORMAL, level) <= sg_zombie_info(SG_Z_NORMAL)->hp_cap);
+        assert(sg_zombie_reward(SG_Z_NORMAL, level) >= sg_zombie_reward(SG_Z_NORMAL, level - 1));
+        // 巨人至少是普通的双倍(血也是双倍,多出来的那 1 元是奇数档取整的结果)。
+        assert(sg_zombie_reward(SG_Z_GIANT, level) >= 2u * sg_zombie_reward(SG_Z_NORMAL, level));
+        assert(sg_zombie_reward(SG_Z_GIANT, level) <= sg_zombie_info(SG_Z_GIANT)->reward_cap);
+        // 巨人的血正好是普通的双倍,所以"换枪的收益"在哪一关都一样。
+        assert(sg_zombie_hp(SG_Z_GIANT, level) == 2 * sg_zombie_hp(SG_Z_NORMAL, level));
+    }
+    // 开局那三关就是"两三枪一个"。
+    for (uint8_t level = 1; level <= 3; level++) {
+        assert(sg_zombie_hp(SG_Z_NORMAL, level) == 3);
+        assert(sg_zombie_reward(SG_Z_NORMAL, level) == 2);
+    }
 }
 
 static void test_init_and_new_game(void)
@@ -310,27 +403,37 @@ static void test_money_caps_and_rewards(void)
 
 static void test_shots_to_kill_match_the_user_numbers(void)
 {
-    // 用户规则:手枪 1 伤打 5 血要 5 发,步枪 3 发,AK 2 发,机枪与加特林各 1 发。
-    // 血量固定之后这几发在哪一关都一样;巨人的两行同时钉住机枪是 5 伤而不是 10。
-    struct { sg_weapon_t wpn; sg_zombie_type_t type; uint8_t shots; } cases[] = {
-        { SG_WPN_PISTOL,  SG_Z_NORMAL, 5 },
-        { SG_WPN_RIFLE,   SG_Z_NORMAL, 3 },
-        { SG_WPN_AK47,    SG_Z_NORMAL, 2 },
-        { SG_WPN_MG,      SG_Z_NORMAL, 1 },
-        { SG_WPN_GATLING, SG_Z_NORMAL, 1 },
-        { SG_WPN_MG,      SG_Z_GIANT,  2 },
-        { SG_WPN_GATLING, SG_Z_GIANT,  1 },
+    // 用户规则:开局手枪 3 枪一个普通僵尸,攒钱够了换枪;第 19 关起普通僵尸 9 血,
+    // 手枪 9 枪、机枪 2 枪,这时候不换枪就是漏。巨人行同时钉住机枪是 5 伤而不是 10。
+    struct { sg_weapon_t wpn; sg_zombie_type_t type; uint8_t level; uint8_t shots; } cases[] = {
+        { SG_WPN_PISTOL,  SG_Z_NORMAL,  1, 3 },
+        { SG_WPN_RIFLE,   SG_Z_NORMAL,  1, 2 },
+        { SG_WPN_AK47,    SG_Z_NORMAL,  1, 1 },
+        { SG_WPN_MG,      SG_Z_NORMAL,  1, 1 },
+        { SG_WPN_GATLING, SG_Z_NORMAL,  1, 1 },
+        { SG_WPN_PISTOL,  SG_Z_GIANT,   1, 6 },
+        { SG_WPN_MG,      SG_Z_GIANT,   1, 2 },
+        { SG_WPN_GATLING, SG_Z_GIANT,   1, 1 },
+        { SG_WPN_PISTOL,  SG_Z_NORMAL, 19, 9 },
+        { SG_WPN_RIFLE,   SG_Z_NORMAL, 19, 5 },
+        { SG_WPN_AK47,    SG_Z_NORMAL, 19, 3 },
+        { SG_WPN_MG,      SG_Z_NORMAL, 19, 2 },
+        { SG_WPN_GATLING, SG_Z_NORMAL, 19, 1 },
+        { SG_WPN_AK47,    SG_Z_GIANT,  19, 5 },
+        { SG_WPN_MG,      SG_Z_GIANT,  19, 4 },
+        { SG_WPN_GATLING, SG_Z_GIANT,  19, 2 },
     };
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
         sg_game_t g;
         sg_init(&g, 1000, NULL);
         block_spawns(&g);
+        g.level = cases[i].level;
         g.equipped = cases[i].wpn;
         g.reload_ms = 1;
         g.lane = 1;
 
         sg_zombie_t *z = place(&g, cases[i].type, 1, 250,
-                               sg_zombie_hp(cases[i].type));
+                               sg_zombie_hp(cases[i].type, cases[i].level));
         assert(z);
         int16_t last_hp = z->hp;
         int shots = 0;
@@ -344,7 +447,8 @@ static void test_shots_to_kill_match_the_user_numbers(void)
         }
         assert(!z->alive);
         assert(shots == cases[i].shots);
-        assert(g.money == sg_zombie_info(cases[i].type)->reward);   // 打死一只只付一次钱
+        // 打死一只只付一次钱,而且付的是这一关那一档的价。
+        assert(g.money == sg_zombie_reward(cases[i].type, cases[i].level));
     }
 }
 
@@ -461,13 +565,425 @@ static void test_home_breach_ignores_invulnerability(void)
     assert(g.over_cause == SG_OVER_HOME);
 }
 
+// 打一枪就少一格血的目标:数需要几枪打死,火力卡那条规则要用它跟"没卡时"对比。
+static int shots_to_kill(sg_game_t *g, sg_zombie_t *z)
+{
+    int16_t last = z->hp;
+    int shots = 0;
+    for (int step = 0; step < 3000 && z->alive; step++) {
+        sg_step(g, 10);
+        if (z->hp < last) {
+            shots++;
+            last = z->hp;
+        }
+    }
+    return shots;
+}
+
+static void test_barrel_and_card_tables(void)
+{
+    const sg_hazard_info_t *barrel = sg_hazard_info(SG_HZ_BARREL);
+    assert(barrel);
+    assert(barrel->damage == 2);              // 用户规则:不躲就"至少伤两滴血"
+    assert(barrel->w == 20 && barrel->h == 20);
+    assert(sg_hazard_info(SG_HZ_TYPE_COUNT) == NULL);
+
+    const sg_card_info_t *fire = sg_card_info(SG_CARD_FIRE);
+    const sg_card_info_t *heal = sg_card_info(SG_CARD_HEAL);
+    assert(fire && heal);
+    assert(sg_card_info(SG_CARD_TYPE_COUNT) == NULL);
+    // 卡片漂得比同关的僵尸慢:它要给的是"来得及换道去接",不是又一个躲闪项。
+    for (uint8_t level = 1; level <= 60; level++) {
+        assert(fire->speed < sg_zombie_speed(SG_Z_NORMAL, level));
+    }
+
+    // 滚筒永远比僵尸快,否则"要躲的东西"会变成背景;但速度有顶,不能一帧跨半条道。
+    assert(sg_hazard_speed(SG_HZ_BARREL, 1) == 46);
+    for (uint8_t level = 2; level <= 60; level++) {
+        assert(sg_hazard_speed(SG_HZ_BARREL, level) >= sg_hazard_speed(SG_HZ_BARREL, level - 1));
+        assert(sg_hazard_speed(SG_HZ_BARREL, level) <= 70);
+        assert(sg_hazard_speed(SG_HZ_BARREL, level) > sg_zombie_speed(SG_Z_NORMAL, level));
+    }
+
+    // 独立时钟:第 1 关 5.2 秒一只,每档收紧,但有 2400ms 的地板 —— 密到贴脸就不是躲而是必中。
+    assert(sg_hazard_interval_ms(1) == 5200);
+    assert(sg_hazard_interval_ms(11) == 4784);
+    assert(sg_hazard_interval_ms(21) < sg_hazard_interval_ms(11));
+    assert(sg_hazard_interval_ms(255) == 2400);
+
+    // 卡片概率:回血必须一直比火力低(用户点名的那条),而且两条都有顶。
+    // 2026-11-25 用户嫌卡太多,随机档整体下调;连杀 10 只的保底没动。
+    assert(sg_fire_card_pct(1) == 10 && sg_heal_card_pct(1) == 4);
+    assert(sg_fire_card_pct(11) == 11 && sg_heal_card_pct(11) == 5);
+    for (uint8_t level = 1; level <= 120; level++) {
+        assert(sg_heal_card_pct(level) < sg_fire_card_pct(level));
+        assert(sg_fire_card_pct(level) <= 16);
+        assert(sg_heal_card_pct(level) <= 8);
+        // 两只加起来不超过 24%:掷骰本身最多 4 只一张,剩下靠保底。
+        assert((uint32_t)sg_fire_card_pct(level) + sg_heal_card_pct(level) <= 24u);
+    }
+    assert(sg_fire_card_pct(255) == 16 && sg_heal_card_pct(255) == 8);
+}
+
+static void test_barrel_costs_two_hp_and_cannot_be_shot(void)
+{
+    sg_game_t g;
+    sg_init(&g, 4, NULL);
+    block_spawns(&g);
+    block_barrels(&g);
+    g.lane = 1;
+
+    // 撞上来:一次两格,滚筒自己消失,局还在。
+    sg_hazard_t *h = place_barrel(&g, 1, SG_PLAYER_X + 2, 0);
+    assert(h);
+    frames(&g, 1, 10);
+    assert(!h->alive);
+    assert(g.hp == SG_HP_MAX - 2);
+    assert(g.phase == SG_PHASE_PLAY);
+    assert(g.over_cause == SG_OVER_NONE);   // 滚筒不是"老家被破"那一条死法
+
+    // 无敌期再撞:血不叠加,但滚筒照样消失,连杀一样归零。
+    h = place_barrel(&g, 1, SG_PLAYER_X + 2, 0);
+    frames(&g, 1, 10);
+    assert(!h->alive);
+    assert(g.hp == SG_HP_MAX - 2);
+    assert(g.streak == 0);
+
+    // 换道就躲得开:同一列、别的道,一格血都不掉。
+    frames(&g, (SG_HURT_MS / 20) + 2, 20);
+    g.lane = 0;
+    h = place_barrel(&g, 1, SG_PLAYER_X + 2, 0);
+    frames(&g, 2, 10);
+    assert(h->alive);
+    assert(g.hp == SG_HP_MAX - 2);
+
+    // 打不坏:子弹从碰撞盒里穿过去,既不掉滚筒血,也不把自己消耗掉。
+    const uint8_t hp_before = g.hp;
+    place_bullet(&g, 1, 205, 9, 260);
+    g.reload_ms = 60000;
+    frames(&g, 4, 10);
+    assert(h->alive);
+    assert(g.bullets[0].alive);
+    assert(g.bullets[0].x > SG_PX_TO_POS(205));
+    assert(g.hp == hp_before);              // 上面那一串都没碰着人,人还在 0 号道
+
+    // 滚过左边界只是出画:不扣血、不算漏怪、更不会把局当场打死。
+    h->alive = false;
+    h = place_barrel(&g, 2, 8, 300);
+    frames(&g, 5, 20);
+    assert(!h->alive);
+    assert(g.hp == hp_before);
+    assert(g.phase == SG_PHASE_PLAY);
+    assert(g.over_cause == SG_OVER_NONE);
+
+    // 最后一格是被滚筒扣光的:死因仍是"血槽见底"。
+    g.hp = 2;
+    g.invuln_ms = 0;
+    g.save_dirty = false;
+    h = place_barrel(&g, 0, SG_PLAYER_X + 2, 0);
+    frames(&g, 1, 10);
+    assert(!h->alive);
+    assert(g.hp == 0);
+    assert(g.phase == SG_PHASE_OVER);
+    assert(g.over_cause == SG_OVER_HP);
+    assert(g.save_dirty);
+}
+
+static void test_barrel_arrives_on_its_own_clock(void)
+{
+    sg_game_t g;
+    sg_init(&g, 21, NULL);
+    block_spawns(&g);
+    assert(g.hazard_ms == SG_HAZARD_START_MS);   // 开局先给几秒熟悉僵尸
+    assert(g.streak == 0 && g.fire_ms == 0);
+    assert(SG_POOL_HAZARDS == 2);                // 同屏两只封顶:三条道至少留一条
+
+    // 拿一只站着不动的僵尸占住场子,免得"放完且场上空"立刻判过关卡住计时。
+    sg_zombie_t *z = place(&g, SG_Z_NORMAL, 2, 300, 999);
+    z->speed = 0;
+    const uint16_t spawned_before = g.wave_spawned;
+
+    int guard = 400;
+    while (guard-- && !g.hazards[0].alive) sg_step(&g, 20);
+    assert(g.hazards[0].alive);
+    // 滚筒不吃波次出场名额:它来了,已放只数一格都没多。
+    assert(g.wave_spawned == spawned_before);
+    assert(g.hazards[0].lane < SG_LANE_COUNT);
+    assert(g.hazards[0].type == SG_HZ_BARREL);
+    // 出场点在右边界外,和僵尸同一套,玩家看得见它进来。
+    assert(SG_POS_TO_PX(g.hazards[0].x) == SG_FIELD_W);
+}
+
+static void test_cards_drift_and_expire(void)
+{
+    sg_game_t g;
+    sg_init(&g, 13, NULL);
+    block_spawns(&g);
+    block_barrels(&g);
+    g.lane = 2;                       // 人在最下道,卡片在 0 号道飘过去接不到
+
+    sg_card_t *c = place_card(&g, SG_CARD_HEAL, 0, 120);
+    assert(c);
+    const int32_t before = c->x;
+    frames(&g, 2, 20);
+    assert(c->x < before);            // 往左漂
+    assert(c->alive);
+    assert(g.hp == SG_HP_MAX);        // 别的车道上的卡片什么都碰不到
+
+    frames(&g, 400, 20);              // 30px/s 从 120 飘出左边界
+    assert(!c->alive);
+    assert(g.phase == SG_PHASE_PLAY);
+    assert(g.over_cause == SG_OVER_NONE);
+}
+
+static void test_fire_card_doubles_damage_for_twenty_seconds(void)
+{
+    sg_game_t g;
+    sg_init(&g, 5, NULL);
+    block_spawns(&g);
+    block_barrels(&g);
+    g.lane = 1;
+    g.equipped = SG_WPN_PISTOL;
+    assert(g.fire_ms == 0);
+
+    sg_card_t *c = place_card(&g, SG_CARD_FIRE, 1, SG_PLAYER_X + 2);
+    frames(&g, 1, 10);
+    assert(!c->alive);                // 一次性:吃到就没了
+    assert(g.fire_ms == SG_FIRE_MS);
+    assert(g.hp == SG_HP_MAX);        // 卡片本身不伤人
+
+    // 手枪 1→2:第 1 关 3 血僵尸从三枪变两枪。
+    sg_zombie_t *z = place(&g, SG_Z_NORMAL, 1, 250, sg_zombie_hp(SG_Z_NORMAL, 1));
+    assert(shots_to_kill(&g, z) == 2);
+
+    // 双倍只改伤害,不改射速:间隔还是那把枪自己的。
+    assert(g.reload_ms <= sg_weapon_info(SG_WPN_PISTOL)->interval_ms);
+
+    // 20 秒到点自动掉回原价:同一关同一把枪又变回三枪。
+    g.fire_ms = 0;
+    z = place(&g, SG_Z_NORMAL, 1, 250, sg_zombie_hp(SG_Z_NORMAL, 1));
+    assert(shots_to_kill(&g, z) == 3);
+
+    // 已经出膛的弹按那一刻定价:双倍时间中途到期也不会把半路的子弹改回半伤。
+    g.fire_ms = 60;
+    g.reload_ms = 1;
+    frames(&g, 1, 10);
+    assert(!g.bullets[0].alive || g.bullets[0].damage == 2);
+    const sg_bullet_t *b = &g.bullets[0];
+    assert(b->alive && b->damage == 2);
+    frames(&g, 8, 10);
+    assert(g.fire_ms == 0);
+    assert(b->alive && b->damage == 2);   // 这颗弹还是双倍的
+
+    // 重复吃到只把 20 秒重新计满,不会叠成四倍。
+    g.fire_ms = 500;
+    c = place_card(&g, SG_CARD_FIRE, (uint8_t)g.lane, SG_PLAYER_X + 2);
+    frames(&g, 1, 10);
+    assert(g.fire_ms == SG_FIRE_MS);
+    g.reload_ms = 1;
+    g.bullets[0].alive = false;
+    frames(&g, 1, 10);
+    assert(g.bullets[0].damage == 2);
+}
+
+static void test_heal_card_restores_one_hp_without_overheal(void)
+{
+    sg_game_t g;
+    sg_init(&g, 17, NULL);
+    block_spawns(&g);
+    block_barrels(&g);
+    g.lane = 1;
+    g.hp = 2;
+
+    sg_card_t *c = place_card(&g, SG_CARD_HEAL, 1, SG_PLAYER_X + 2);
+    frames(&g, 1, 10);
+    assert(!c->alive);
+    assert(g.hp == 3);                // 回一格,不是一口气回满
+    assert(g.phase == SG_PHASE_PLAY);
+
+    // 顶到上限就不再加:血格不会涨过 SG_HP_MAX,HUD 那排格子也就不用跟着改。
+    g.hp = SG_HP_MAX;
+    c = place_card(&g, SG_CARD_HEAL, 1, SG_PLAYER_X + 2);
+    frames(&g, 1, 10);
+    assert(!c->alive);
+    assert(g.hp == SG_HP_MAX);
+}
+
+static void test_ten_kill_streak_guarantees_a_card(void)
+{
+    sg_game_t g;
+    sg_init(&g, 77, NULL);
+    block_spawns(&g);
+    block_barrels(&g);
+
+    for (int i = 1; i < SG_STREAK_CARD; i++) {
+        assert(kill_one(&g, 0));
+        assert(g.streak == i);        // 一只算一只,不越级
+    }
+    // 血还满着(全程没被撞):保底这一张换成火力卡,免得给一张什么都不会发生的空卡。
+    assert(g.hp == SG_HP_MAX);
+    memset(g.cards, 0, sizeof(g.cards));   // 清掉前九只可能掷出来的随机卡,只验保底这一张
+    assert(kill_one(&g, 0));
+    assert(g.streak == 0);            // 给完就重新数
+    int alive = 0;
+    sg_card_type_t got = SG_CARD_FIRE;
+    for (int i = 0; i < SG_POOL_CARDS; i++) {
+        if (!g.cards[i].alive) continue;
+        alive++;
+        got = g.cards[i].type;
+        assert(g.cards[i].lane == 0);   // 掉在自己打死的那条道上
+    }
+    assert(alive == 1);
+    assert(got == SG_CARD_FIRE);
+
+    // 缺血时同一条保底给的就是回血卡。
+    g.hp = 2;
+    for (int i = 1; i < SG_STREAK_CARD; i++) assert(kill_one(&g, 1));
+    memset(g.cards, 0, sizeof(g.cards));   // 同样先清掉随机掉的那几张
+    assert(kill_one(&g, 1));
+    assert(g.streak == 0);
+    alive = 0;
+    got = SG_CARD_FIRE;
+    for (int i = 0; i < SG_POOL_CARDS; i++) {
+        if (!g.cards[i].alive) continue;
+        alive++;
+        got = g.cards[i].type;
+    }
+    assert(alive == 1 && got == SG_CARD_HEAL);
+    assert(g.hp == 2);                // 卡片要飘到人才生效,掉出来那一刻不回血
+}
+
+static void test_streak_breaks_when_hurt(void)
+{
+    sg_game_t g;
+    sg_init(&g, 23, NULL);
+    block_spawns(&g);
+    block_barrels(&g);
+    g.lane = 1;
+
+    for (int i = 0; i < 6; i++) assert(kill_one(&g, 0));
+    assert(g.streak == 6);
+
+    // 僵尸撞一下就算断链,滚筒撞一下同样断:保底奖励的是"没漏没撞"。
+    place_barrel(&g, 1, SG_PLAYER_X + 2, 0);
+    frames(&g, 1, 10);
+    assert(g.streak == 0);
+
+    for (int i = 0; i < 4; i++) assert(kill_one(&g, 0));
+    assert(g.streak == 4);
+    sg_zombie_t *z = place(&g, SG_Z_NORMAL, 1, SG_PLAYER_X + 4, 5);
+    z->speed = 0;
+    g.invuln_ms = 0;
+    frames(&g, 1, 10);
+    assert(!z->alive);
+    assert(g.streak == 0);
+
+    // 无敌期白挨一下也要断链:否则靠 1 秒无敌连躲三只就能把保底刷出来。
+    for (int i = 0; i < 5; i++) assert(kill_one(&g, 0));
+    assert(g.streak == 5);
+    z = place(&g, SG_Z_NORMAL, 1, SG_PLAYER_X + 4, 5);
+    z->speed = 0;
+    frames(&g, 1, 10);              // 还在上一拍的无敌里,血不掉
+    assert(!z->alive);
+    assert(g.streak == 0);
+}
+
+static void test_retry_run_clears_barrels_and_cards(void)
+{
+    sg_game_t g;
+    sg_init(&g, 29, NULL);
+    place_barrel(&g, 0, 150, 40);
+    place_card(&g, SG_CARD_FIRE, 1, 150);
+    g.fire_ms = 9000;
+    g.streak = 7;
+    g.hp = 1;
+    assert(sg_alive_count(&g) == 0);   // 滚筒和卡片都不算"场上僵尸":它们不卡过关卡
+
+    sg_retry_run(&g);
+    assert(!g.hazards[0].alive && !g.hazards[1].alive);
+    assert(!g.cards[0].alive && !g.cards[1].alive && !g.cards[2].alive);
+    assert(g.fire_ms == 0 && g.streak == 0);
+    assert(g.hp == SG_HP_MAX);
+    assert(g.hazard_ms == SG_HAZARD_START_MS);   // 新一局重新给那几秒缓冲
+
+    // 场上只剩滚筒和卡片时,波次照样能过:过关判定只看僵尸清空。
+    sg_init(&g, 31, NULL);
+    block_spawns(&g);
+    place_barrel(&g, 0, 200, 0);
+    place_card(&g, SG_CARD_HEAL, 2, 200);
+    g.levelup_ms = 0;
+    const uint8_t level_before = g.level;
+    frames(&g, 2, 10);
+    assert(g.level == level_before + 1);
+}
+
+// 把一局跑固定拍数后能区分开来的东西压成一个数:滚筒车道、卡片种类、连杀、双倍剩余。
+static uint32_t drop_signature(const sg_game_t *g)
+{
+    uint32_t acc = 2166136261u;
+    acc = acc * 131u + g->streak;
+    acc = acc * 131u + g->fire_ms;
+    for (int i = 0; i < SG_POOL_HAZARDS; i++) {
+        acc = acc * 131u + (g->hazards[i].alive ? (uint32_t)g->hazards[i].lane + 1u : 0u);
+    }
+    for (int i = 0; i < SG_POOL_CARDS; i++) {
+        acc = acc * 131u + (g->cards[i].alive ? (uint32_t)g->cards[i].type + 1u : 0u);
+    }
+    return acc;
+}
+
+static uint32_t run_to_signature(uint32_t seed, int *cards_seen, int *barrels_seen)
+{
+    sg_game_t g;
+    sg_init(&g, seed, NULL);
+    // 这里验的是随机序列,所以要把场面调到"一直在打死僵尸":高等级 + 加特林。
+    // 按第 1 关的手枪原样跑,小人只打得到中间那条道,60 秒也攒不出几次掉落,
+    // "两边都没掉卡"就会让相等断言变成假通过。
+    g.level = 20;
+    g.wave_total = sg_wave_total(g.level);
+    g.owned_mask |= (uint8_t)(1u << SG_WPN_GATLING);
+    g.equipped = SG_WPN_GATLING;
+
+    int cards = 0, barrels = 0;
+    for (int i = 0; i < 3000; i++) {
+        // 只验随机序列:血补满、局不结束,免得一次漏怪提前掐掉后面的掷骰。
+        g.hp = SG_HP_MAX;
+        g.phase = SG_PHASE_PLAY;
+        sg_step(&g, 20);
+        for (int c = 0; c < SG_POOL_CARDS; c++) {
+            if (g.cards[c].alive) cards++;
+        }
+        for (int h = 0; h < SG_POOL_HAZARDS; h++) {
+            if (g.hazards[h].alive) barrels++;
+        }
+    }
+    *cards_seen = cards;
+    *barrels_seen = barrels;
+    return drop_signature(&g);
+}
+
+static void test_drops_and_barrels_are_reproducible(void)
+{
+    // 滚筒和卡片都吃同一颗 rng:同一颗种子必须给出同一串,换种子则给出另一串。
+    int cards_a = 0, cards_b = 0, cards_c = 0, barrels = 0;
+    const uint32_t sig_a = run_to_signature(31337, &cards_a, &barrels);
+    const uint32_t sig_b = run_to_signature(31337, &cards_b, &barrels);
+    const uint32_t sig_c = run_to_signature(31338, &cards_c, &barrels);
+    assert(sig_a == sig_b);
+    assert(sig_a != sig_c);
+    // 这一局里真的掉过卡片、真的滚过滚筒,否则"相等"可能只是两边什么都没有。
+    assert(cards_a > 0 && cards_a == cards_b);
+    assert(cards_c > 0);
+    assert(barrels > 0);
+}
+
 static void test_run_score_counts_earned_not_wallet(void)
 {
     sg_game_t g;
     sg_init(&g, 5, NULL);
     block_spawns(&g);
 
-    // 打死一只普通僵尸:+2 元进钱包,同时 +2 元进成绩。
+    // 打死一只普通僵尸:+2 元进钱包,同时 +2 元进成绩(第 1 关那一档)。
     sg_zombie_t *z = place(&g, SG_Z_NORMAL, 1, 200, 1);
     z->speed = 0;
     sg_bullet_t *b = place_bullet(&g, 1, 198, 1, 260);
@@ -475,8 +991,8 @@ static void test_run_score_counts_earned_not_wallet(void)
     frames(&g, 4, 10);
     assert(!z->alive);
     assert(g.kills == 1);
-    assert(g.money == 2);
-    assert(g.money_earned == 2);
+    assert(g.money == sg_zombie_reward(SG_Z_NORMAL, 1));
+    assert(g.money_earned == sg_zombie_reward(SG_Z_NORMAL, 1));
 
     // 花钱买枪:钱包瘦了,成绩不变 —— "累计金币"记的是赚到过多少,不是还剩多少。
     g.focus = SG_FOCUS_SHOP;
@@ -487,7 +1003,7 @@ static void test_run_score_counts_earned_not_wallet(void)
     assert(g.money == 10);
     assert(g.money_earned == earned_before);
 
-    // 巨人僵尸 +5 元:钱包和成绩一起涨。
+    // 巨人僵尸按双倍付:钱包和成绩一起涨。
     block_spawns(&g);
     z = place(&g, SG_Z_GIANT, 0, 100, 1);
     z->speed = 0;
@@ -495,8 +1011,8 @@ static void test_run_score_counts_earned_not_wallet(void)
     b->x = z->x - SG_PX_TO_POS(2);
     frames(&g, 4, 10);
     assert(!z->alive);
-    assert(g.money == 15);
-    assert(g.money_earned == (uint16_t)(earned_before + 5));
+    assert(g.money == (uint16_t)(10 + sg_zombie_reward(SG_Z_GIANT, 1)));
+    assert(g.money_earned == (uint16_t)(earned_before + sg_zombie_reward(SG_Z_GIANT, 1)));
 }
 
 static void test_game_over_and_pause(void)
@@ -826,6 +1342,7 @@ int main(void)
     test_weapon_table_is_the_user_spec();
     test_zombie_table_is_the_user_spec();
     test_difficulty_ladder();
+    test_hp_ramp_only_goes_up();
     test_init_and_new_game();
     test_lane_and_shop_navigation();
     test_purchase_equip_and_deny();
@@ -835,6 +1352,16 @@ int main(void)
     test_collision_costs_one_hp();
     test_home_breach_ends_the_run();
     test_home_breach_ignores_invulnerability();
+    test_barrel_and_card_tables();
+    test_barrel_costs_two_hp_and_cannot_be_shot();
+    test_barrel_arrives_on_its_own_clock();
+    test_cards_drift_and_expire();
+    test_fire_card_doubles_damage_for_twenty_seconds();
+    test_heal_card_restores_one_hp_without_overheal();
+    test_ten_kill_streak_guarantees_a_card();
+    test_streak_breaks_when_hurt();
+    test_retry_run_clears_barrels_and_cards();
+    test_drops_and_barrels_are_reproducible();
     test_run_score_counts_earned_not_wallet();
     test_game_over_and_pause();
     test_wave_clears_and_levels_up();

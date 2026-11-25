@@ -62,6 +62,11 @@ SLOT_BULLET = (6, 3)
 SLOT_FX = (24, 24)
 SLOT_SHOP_ICON = (40, SG_SHOP_H - 46)        # 图标行,剩下两行给名字和价格
 
+# 滚筒与卡片的画布就是 main/shooter_game.c 里 sg_hazard_info / sg_card_info 的
+# 碰撞盒:引擎往哪条线判定"蹭到小人",美术就得在那条线上结束。
+SLOT_HAZARD = (20, 20)
+SLOT_CARD = (14, 18)
+
 # Held weapons live on a wide canvas that the app shifts 8 px left of the shooter's
 # box, so the barrel tip lands on the engine's bullet spawn column and rounds leave
 # the muzzle instead of appearing halfway down the barrel.
@@ -881,6 +886,80 @@ def death_puff():
     return f
 
 
+def barrel():
+    """Rolling hazard: a steel drum seen face-on as it comes down the lane.
+
+    At 20x20 two things have to read at once -- that it is metal, and that it is
+    *turning*. A circle that is symmetric in both axes is a wheel at rest, and the
+    app only ever has one frame per object, so the spin is carried by structure: a
+    dark lid sunk inside a bright rim, one stave line, a brass hub nut, and three
+    bolts that deliberately sit off-axis. Weathering is three rust specks rather
+    than a dither pass -- mottling the whole shell turns the drum back into the
+    grey disc it was drawn over, and a disc is exactly the thing that cannot look
+    like it is moving.
+    """
+    w, h = SLOT_HAZARD
+    f = Figure(w, h, rgb("15100a"), seed=51,
+               materials={"S": (rgb("9dabb9"), rgb("606a79"), rgb("2d333d")),   # rim and hoop
+                          "N": (rgb("5a6270"), rgb("383e49"), rgb("1d2128"))})  # recessed lid
+    cx, cy = (w - 1) / 2.0, (h - 1) / 2.0
+
+    def ring(r, material):
+        for deg in range(0, 360, 2):
+            rad = math.radians(deg)
+            f.put(int(round(cx + r * math.cos(rad))),
+                  int(round(cy + r * math.sin(rad))), material)
+
+    f.ellipse(cx, cy, 9.0, 9.0, "S")
+    f.ellipse(cx, cy, 6.6, 6.6, "N")                      # recessed lid
+    ring(6.9, "S")                                        # hoop bounding it
+    f.limb(cx - 4.8, cy - 4.2, cx - 4.8, cy + 4.2, 0.9, "S")   # stave line: the spin
+    f.ellipse(cx, cy, 1.6, 1.6, "Y")                      # hub nut
+    for deg in (30, 150, 270):                            # three off-axis bolts
+        rad = math.radians(deg)
+        f.dot(cx + 4.4 * math.cos(rad), cy + 4.4 * math.sin(rad), rgb("dde4ec"))
+    for deg in (205, 225, 245):                           # light from the upper left
+        rad = math.radians(deg)
+        f.dot(cx + 7.6 * math.cos(rad), cy + 7.6 * math.sin(rad), rgb("e6edf5", 200))
+    for x, y in ((13, 14), (15, 12), (14, 16)):           # rust where the rim is dented
+        f.dot(x, y, rgb("8a5238", 220))
+    for y, a in ((4, 150), (14, 150)):                    # motion streaks behind it
+        f.dot(w - 1, y, rgb("ffe58a", a))
+    return f
+
+
+def card(kind):
+    """A dropped power-up card: coloured paper, a dark inner rule, one emblem.
+
+    The emblem has to carry the meaning on its own -- 力/滚/筒 are not in the font
+    subset, and a card that spells a word the panel cannot draw shows a blank box.
+    A flame means "your gun hits harder", a cross means "you get a heart back", and
+    each is drawn as its own material so the shading pass gives it relief against
+    the paper instead of a flat sticker.
+    """
+    w, h = SLOT_CARD
+    face, outline, seed = {
+        "fire": ((rgb("e2604a"), rgb("a8382a"), rgb("651c16")), rgb("2b1008"), 53),
+        "heal": ((rgb("72c069"), rgb("3f8046"), rgb("234a2c")), rgb("0d1c10"), 57),
+    }[kind]
+    f = Figure(w, h, outline, seed=seed, materials={"P": face})
+    cx = (w - 1) / 2.0
+    f.rect(1, 1, w - 2, h - 2, "P")
+    f.rect(3, 3, w - 4, h - 4, "B")                        # inner rule, one pixel
+    f.rect(4, 4, w - 5, h - 5, "P")                        # ... back to paper inside it
+    if kind == "fire":
+        f.ellipse(cx, 10.5, 2.2, 2.8, "Y")                # flame body
+        f.limb(cx + 0.3, 9.0, cx + 1.3, 5.5, 1.6, "Y")    # ... licking up and right
+        f.dot(cx, 11, rgb("fffdf2"))                      # hot core
+        f.dot(cx - 1, 9, rgb("fffdf2"))
+        f.dot(cx + 3, 4, rgb("ffd25e", 190))              # one spark, off the tip
+    else:
+        f.rect(cx - 1, 5, cx + 1, 12, "k")                # cross: upright
+        f.rect(cx - 2, 7, cx + 2, 9, "k")                 # ... and arm
+        f.dot(cx - 1, 6, rgb("f0f4fa"))                   # lit from the upper left
+    return f
+
+
 def held(kind):
     """Shooter plus one gun, anchored so the barrel tip lands on HELD_MUZZLE_X.
 
@@ -932,6 +1011,9 @@ def build_sprites():
         ("spr_spark", "命中火星。", hit_spark(), "walk"),
         ("spr_death", "僵尸死亡尘团。", death_puff(), "walk"),
         ("spr_ouch", "老家被啃的疼号。", ouch(), "walk"),
+        ("spr_barrel", "滚筒:横躺的铁桶正面,只有换车道能躲。", barrel(), "walk"),
+        ("spr_card_fire", "火力卡:火苗图案,不含任何字形。", card("fire"), "walk"),
+        ("spr_card_heal", "回血卡:十字图案。", card("heal"), "walk"),
     ]
     for kind, label in WEAPON_KINDS:
         out.append((f"spr_wpn_{kind}", f"{label}商店图标(枪口朝右)。", gun(kind), "walk"))
@@ -1167,6 +1249,13 @@ def render_mock(sprites, path):
     field.blit(grids["spr_spark"], 198, SG_LANE_TOP + 16)
     field.blit(grids["spr_death"], 150, lane_bottom(2) - 24)
     field.blit(grids["spr_ouch"], SG_HOUSE_X + 2, SG_LANE_TOP + 30)
+    # 滚筒贴着道面滚过来,卡片在车道中间漂着:两者都不能让人误读成"又一波僵尸"。
+    barrel_grid = grids["spr_barrel"]
+    field.blit(barrel_grid, 172, lane_bottom(2) - 5 - len(barrel_grid))
+    for i, ident in enumerate(("spr_card_fire", "spr_card_heal")):
+        grid = grids[ident]
+        mid = SG_LANE_TOP + SG_LANE_H // 2 - len(grid) // 2
+        field.blit(grid, 108 + i * 22, mid)
 
     cell_w = 56
     for i, (kind, _label) in enumerate(WEAPON_KINDS):

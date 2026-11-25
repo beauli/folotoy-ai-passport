@@ -5,9 +5,20 @@
 // 玩法:三条车道,小人固定在左侧家门口,只能上/下换车道;手里的枪朝右自动开火,
 // 子弹只沿自己那条车道飞,所以"打哪条道"完全靠换道,而不是靠瞄准。僵尸从右边界往家走:
 // 撞到小人扣 1 格血然后消失;走进老家则不管剩几格血一次扣光,这一局当场结束。
+// 滚筒走的是另一条规则:它比僵尸快,子弹从它身上穿过去(打不坏),蹭到小人扣 2 格血然后
+// 自己滚出左边界。它不进老家也不算漏怪,所以滚筒绝不会把一局当场打死 —— 会当场打死一局
+// 的只有僵尸进老家这一条。躲法只有换车道,这正是它存在的理由。
+// 打死僵尸会随机掉卡片,卡片沿原来那条车道慢慢往左漂,飘到小人身上自动吃到:
+//   火力卡 = 20 秒内当前这把枪单发伤害翻倍(出膛那一刻定价,已经飞出去的弹不受影响);
+//   回血卡 = 立刻 +1 格血,顶到 SG_HP_MAX 就不再加。
+// 回血卡掉得比火力卡少(打死一只掷一次:火力 10% 起、每档 +1,封顶 16%;回血 4% 起、
+// 每档 +1,封顶 8%),而且连续打死 10 只必定补一张;被撞一下(僵尸或滚筒都算)连杀归零。
+// 血已满时不论随机还是保底,掉出来的都换成火力卡,免得玩家吃到一张什么都不会发生的卡。
 // 一关就是一波:第 n 关要清 2+n 只(封顶 SG_WAVE_MAX),清完才升关,升关横幅期间不再刷怪。
-// 关卡没有尽头,每 10 关是一个难度档:刷怪间隔 ×0.92、走得更快;僵尸血量固定不涨。
-// 杀一只普通僵尸 +2 元,巨人僵尸(第 5 关起登场,血厚走得慢)+5 元。钱当场就能花:
+// 关卡没有尽头,每 10 关是一个难度档:刷怪间隔 ×0.92、走得更快。血量另走一条更细的阶梯:
+// 每 3 关普通僵尸 +1 格血(3 血起步,封顶 9),巨人同阶梯 +2(6 血起步,封顶 18),
+// 所以开局两三枪一个、越往后越吃枪。报酬跟着血量一起涨:普通 2~5 元、巨人翻倍 4~10 元,
+// 免得后期一只九血僵尸还只值两元。钱当场就能花:
 // 最下车道再往下按一格,光标进入底部商店条,上/下浏览、OK 买枪或换枪,买完再往上回车阵;
 // 商店打开时战斗不暂停,枪继续开火,所以"边打边买"是有意为之而不是漏洞。
 // 长按 OK 暂停整局(计时器一并冻住)。
@@ -43,6 +54,8 @@
 #define SG_SPAWN_CAP         5   // 正常刷怪的同屏上限:再挤就看不出是哪只漏进来的
 #define SG_POOL_BULLETS     12
 #define SG_POOL_FX           8
+#define SG_POOL_HAZARDS      2   // 滚筒同屏上限就是池子本身:两只同时滚过来,三条道只剩一条能站
+#define SG_POOL_CARDS        3   // 池子满时这一张干脆不掉,而不是把没吃到的那张挤掉
 
 // ---- 节奏门限 ----
 #define SG_DT_MIN_MS         5   // 低于此值当抖动丢掉:小 dt 会让整数位移算成 0
@@ -50,14 +63,18 @@
 #define SG_LEVELUP_MS     1800   // "第 n 关"横幅时长,期间不刷怪也不判定过关
 #define SG_HURT_MS        1000   // 挨一下之后的无敌:否则两只同时到家会一秒扣两格
 #define SG_BULLET_LIFE_MS 2000   // 子弹兜底寿命:飞出边界之外也不留残弹
+#define SG_HAZARD_START_MS 3200  // 开局到第一只滚筒:先让人熟悉僵尸,再往里加躲避项
+#define SG_FIRE_MS       20000   // 火力卡持续时间:玩家说的是 20 秒,不分关卡难度
+#define SG_STREAK_CARD        10 // 连杀攒到这个数,必定补一张回血卡并清零
 
 // 一波封顶 16 只。2+n 在低关卡就是"越来越长的一波",但第 20 关往后 22 只同屏排队
-// 已经不是难而是磨,所以难度后期靠刷怪间隔和速度继续涨,而不是靠波次长度或血条。
+// 已经不是难而是磨,所以难度后期靠血条、刷怪间隔和速度继续涨,而不是靠波次长度。
 #define SG_WAVE_MAX          16
 
-#define SG_HP_MAX             5  // 玩家血量格数,扣光结束
+#define SG_HP_MAX             5  // 玩家血量格数,扣光结束:滚筒一下就是 2 格,别把上限当余量看
 #define SG_MONEY_MAX       9999  // 四位显示的上限,也保证编码不溢出
-#define SG_TIER_LEVELS       10  // 一个难度档几关:每 10 关难度 +1
+#define SG_TIER_LEVELS       10  // 一个难度档几关:每 10 关刷怪更快、走得更急
+#define SG_HP_STEP_LEVELS     3  // 血量阶梯:每 3 关 +1 格,前期两三枪一个,之后慢慢变硬
 #define SG_LEVEL_CEIL       255  // uint8_t 关卡的硬顶,防回绕成第 1 关
 
 // ---- 存档字节长度(定长,NVS 键名归应用层) ----
@@ -106,19 +123,47 @@ typedef struct {
 } sg_weapon_info_t;
 
 typedef enum {
-    SG_Z_NORMAL = 0,   // 普通僵尸:5 血,+2 元
-    SG_Z_GIANT,        // 巨人僵尸:10 血、走得慢、+5 元,第 5 关起登场
+    SG_Z_NORMAL = 0,   // 普通僵尸:3 血起步,每 3 关 +1 格,封顶 9
+    SG_Z_GIANT,        // 巨人僵尸:血是普通的双倍、走得慢,第 5 关起登场
     SG_Z_TYPE_COUNT
 } sg_zombie_type_t;
 
 typedef struct {
     const char *name;
-    uint8_t hp;            // 固定血量,不随关卡成长
-    uint8_t reward;        // 击杀金钱
+    uint8_t base_hp;       // 起步血量,也就是第一阶(第 1~3 关)那一档
+    uint8_t hp_step;       // 每 SG_HP_STEP_LEVELS 关加几格血
+    uint8_t hp_cap;        // 血量涨到这就停
+    uint8_t base_reward;   // 起步报酬
+    uint8_t reward_cap;    // 报酬涨到这就停
     int16_t base_speed;    // px/s,之后每档 +3
     uint8_t w, h;          // 碰撞盒
     uint8_t first_level;   // 从第几关起会出现
 } sg_zombie_info_t;
+
+typedef enum {
+    SG_HZ_BARREL = 0,   // 滚筒:打不坏、比僵尸快,蹭到小人扣 2 格血
+    SG_HZ_TYPE_COUNT
+} sg_hazard_type_t;
+
+typedef struct {
+    uint8_t damage;          // 撞上小人扣几格血:这是"至少伤两滴"的那一个 2
+    int16_t base_speed;      // px/s,之后每档 +4
+    uint8_t w, h;            // 碰撞盒
+} sg_hazard_info_t;
+
+// 滚筒和卡片两张表都故意不带 name:滚、筒、力这三个字的字形不在
+// assets/fonts/shooter_font_symbols.txt 那套子集里,哪天 UI 把 name 直接画出来,
+// 屏上就是一排空白方块,而编译和主机测试都不会报。认它们靠贴图 + 飘字里的"攻""血"。
+typedef enum {
+    SG_CARD_FIRE = 0,   // 火力卡:SG_FIRE_MS 内单发伤害翻倍
+    SG_CARD_HEAL,       // 回血卡:+1 格血,顶到 SG_HP_MAX 不再加
+    SG_CARD_TYPE_COUNT
+} sg_card_type_t;
+
+typedef struct {
+    int16_t speed;      // px/s,卡片往左漂的速度(比僵尸慢,够人换道去接)
+    uint8_t w, h;       // 碰撞盒
+} sg_card_info_t;
 
 // 引擎产生的表现事件,由 UI 消费。UI 不自己判定,免得两边算出两套命中。
 typedef enum {
@@ -126,11 +171,13 @@ typedef enum {
     SG_FX_HIT,         // 子弹命中僵尸
     SG_FX_DEATH,       // 僵尸被打死(带车道与 x,UI 好飘 +2/+5)
     SG_FX_LEAK,        // 僵尸走进老家:这一局当场结束
-    SG_FX_HURT,        // 僵尸撞到小人:扣 1 格血并消失
+    SG_FX_HURT,        // 撞到小人:僵尸扣 1 格、滚筒扣 2 格,并消掉来犯的那一个
     SG_FX_LEVELUP,     // 一波清完,升关
     SG_FX_BUY,         // 买枪成功(同时换装)
     SG_FX_EQUIP,       // 换装已拥有的枪
     SG_FX_DENY,        // 钱不够,商店条拒绝
+    SG_FX_CARD_FIRE,   // 吃到火力卡:接下来 SG_FIRE_MS 内单发伤害翻倍
+    SG_FX_CARD_HEAL,   // 吃到回血卡:+1 格血(满血时什么都不会加)
     SG_FX_KIND_COUNT
 } sg_fx_kind_t;
 
@@ -155,12 +202,27 @@ typedef struct {
 typedef struct {
     int32_t x;                 // 1/16 px,僵尸左沿
     uint8_t lane;
-    int16_t hp;
+    int16_t hp;                // 出场那一刻的满血,由下面的阶梯算出来
     int16_t speed;             // px/s,已含难度档加成
     uint16_t flash_ms;         // 命中高亮
     bool alive;
     sg_zombie_type_t type;
 } sg_zombie_t;
+
+typedef struct {
+    int32_t x;                 // 1/16 px,滚筒左沿
+    uint8_t lane;
+    int16_t speed;             // px/s,已含难度档加成
+    bool alive;
+    sg_hazard_type_t type;
+} sg_hazard_t;
+
+typedef struct {
+    int32_t x;                 // 1/16 px,卡片左沿
+    uint8_t lane;
+    bool alive;
+    sg_card_type_t type;
+} sg_card_t;
 
 // 断点快照:应用层负责读写 NVS,引擎只管编解码与校验,所以纯逻辑可主机测。
 // kills/earned 跟着一起存,是为了"结束后自动保存分数",重开这一局时成绩也不丢。
@@ -200,15 +262,22 @@ typedef struct {
     int16_t lane;              // 小人所在车道
     uint16_t reload_ms;        // 下一次开火冷却
     uint16_t spawn_ms;         // 下一只僵尸倒计时
+    uint16_t hazard_ms;        // 下一只滚筒倒计时
     uint16_t levelup_ms;       // 升关横幅剩余时间
     uint16_t invuln_ms;        // 挨打后的无敌
+    uint16_t fire_ms;          // 火力卡剩余时间:>0 时开火按双倍伤害定价
+    uint8_t streak;            // 连续打死几只:挨一下就归零,攒到 SG_STREAK_CARD 必掉回血卡
     uint16_t wave_total;       // 这一波要放几只
     uint16_t wave_spawned;     // 已经放出来几只
     uint16_t wave_killed;      // 本波打死几只(HUD 计数)。过关条件是"放完且场上空",
                                // 所以漏进家的那只照样消耗出场名额,不会再刷一只补上。
+                               // 滚筒和卡片都不算"场上"的对象:它们既不占出场名额,
+                               // 也不会因为还飘在屏上就把过关卡住。
 
     uint32_t rng;
     sg_zombie_t zombies[SG_POOL_ZOMBIES];
+    sg_hazard_t hazards[SG_POOL_HAZARDS];
+    sg_card_t cards[SG_POOL_CARDS];
     sg_bullet_t bullets[SG_POOL_BULLETS];
     sg_fx_t fx[SG_POOL_FX];
 } sg_game_t;
@@ -216,14 +285,24 @@ typedef struct {
 // ---- 参数表:UI 与主机测试共用同一份数值,不在两边各抄一遍 ----
 const sg_weapon_info_t *sg_weapon_info(sg_weapon_t weapon);
 const sg_zombie_info_t *sg_zombie_info(sg_zombie_type_t type);
+const sg_hazard_info_t *sg_hazard_info(sg_hazard_type_t type);
+const sg_card_info_t *sg_card_info(sg_card_type_t type);
 
 // ---- 难度与波次 ----
-uint8_t sg_tier_of(uint8_t level);              // 0 起,每 10 关 +1
-int16_t sg_zombie_hp(sg_zombie_type_t type);   // 固定:普通 5、巨人 10
+uint8_t sg_tier_of(uint8_t level);              // 0 起,每 10 关 +1:刷怪间隔与速度用它
+uint8_t sg_hp_step_of(uint8_t level);           // 0 起,每 SG_HP_STEP_LEVELS 关 +1:血量阶梯用它
+int16_t sg_zombie_hp(sg_zombie_type_t type, uint8_t level);     // 3~9 / 6~18
+uint8_t sg_zombie_reward(sg_zombie_type_t type, uint8_t level); // 2~5 / 4~10 元
 int16_t sg_zombie_speed(sg_zombie_type_t type, uint8_t level);
 uint16_t sg_spawn_interval_ms(uint8_t level);
 uint16_t sg_wave_total(uint8_t level);
 uint8_t sg_giant_chance_pct(uint8_t level);     // 第 5 关起每次刷怪掷一次
+
+// ---- 滚筒与卡片:开几关起有、多久来一只、掉几张 ----
+int16_t sg_hazard_speed(sg_hazard_type_t type, uint8_t level);
+uint16_t sg_hazard_interval_ms(uint8_t level);  // 滚筒间隔,同样每档 ×0.92
+uint8_t sg_fire_card_pct(uint8_t level);        // 打死一只后掷一次:火力卡概率
+uint8_t sg_heal_card_pct(uint8_t level);        // 同一次掷骰:回血卡概率,必须比火力卡低
 
 // ---- 生命周期 ----
 // snapshot 为 NULL 或 valid=false 时从第 1 关、0 元、只有手枪开局。
@@ -251,6 +330,8 @@ int16_t sg_lane_y(uint8_t lane);           // 该车道中心 y(px)
 int16_t sg_shop_cell_x(sg_weapon_t weapon); // 商店条该格中心 x(px),UI 高亮与引擎反馈同一坐标
 int16_t sg_player_y(const sg_game_t *game);
 bool sg_zombie_hits_player(const sg_zombie_t *zombie, const sg_game_t *game);
+bool sg_hazard_hits_player(const sg_hazard_t *hazard, const sg_game_t *game);
+bool sg_card_hits_player(const sg_card_t *card, const sg_game_t *game);
 int sg_alive_count(const sg_game_t *game);
 bool sg_is_paused(const sg_game_t *game);
 // 这一格商店能不能买:已拥有返回 2,买得起返回 1,钱不够返回 0。

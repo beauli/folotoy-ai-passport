@@ -19,9 +19,20 @@ static const sg_weapon_info_t WEAPONS[SG_WPN_COUNT] = {
 };
 
 static const sg_zombie_info_t ZOMBIES[SG_Z_TYPE_COUNT] = {
-    // 名称      固定血 报酬 基础速 宽 高   登场关
-    { "僵尸",    5,  2,  22, 18, 30, 1 },
-    { "巨人僵尸", 10, 5,  14, 26, 36, 5 },
+    // 名称      起步血 每阶+ 血顶 起步元 钱顶 基础速 宽 高   登场关
+    { "僵尸",    3,   1,  9,  2,  5,  22, 18, 30, 1 },
+    { "巨人僵尸", 6,   2, 18,  4, 10,  14, 26, 36, 5 },
+};
+
+static const sg_hazard_info_t HAZARDS[SG_HZ_TYPE_COUNT] = {
+    // 撞一下扣几格 基础速 宽 高
+    {      2,        46, 20, 20 },
+};
+
+static const sg_card_info_t CARDS[SG_CARD_TYPE_COUNT] = {
+    // 漂移速 宽 高
+    {   20,  14, 18 },     // 火力卡
+    {   20,  14, 18 },     // 回血卡
 };
 
 const sg_weapon_info_t *sg_weapon_info(sg_weapon_t weapon)
@@ -36,17 +47,46 @@ const sg_zombie_info_t *sg_zombie_info(sg_zombie_type_t type)
     return &ZOMBIES[type];
 }
 
+const sg_hazard_info_t *sg_hazard_info(sg_hazard_type_t type)
+{
+    if ((unsigned)type >= SG_HZ_TYPE_COUNT) return NULL;
+    return &HAZARDS[type];
+}
+
+const sg_card_info_t *sg_card_info(sg_card_type_t type)
+{
+    if ((unsigned)type >= SG_CARD_TYPE_COUNT) return NULL;
+    return &CARDS[type];
+}
+
 uint8_t sg_tier_of(uint8_t level)
 {
     if (level < 1) level = 1;
     return (uint8_t)((level - 1) / SG_TIER_LEVELS);
 }
 
-int16_t sg_zombie_hp(sg_zombie_type_t type)
+uint8_t sg_hp_step_of(uint8_t level)
+{
+    if (level < 1) level = 1;
+    return (uint8_t)((level - 1) / SG_HP_STEP_LEVELS);
+}
+
+int16_t sg_zombie_hp(sg_zombie_type_t type, uint8_t level)
 {
     const sg_zombie_info_t *info = sg_zombie_info(type);
     if (!info) return 0;
-    return info->hp;
+    const uint32_t hp = info->base_hp + (uint32_t)info->hp_step * sg_hp_step_of(level);
+    return (int16_t)(hp > info->hp_cap ? info->hp_cap : hp);
+}
+
+uint8_t sg_zombie_reward(sg_zombie_type_t type, uint8_t level)
+{
+    const sg_zombie_info_t *info = sg_zombie_info(type);
+    if (!info) return 0;
+    // 多两格血多付一元:普通 2→5、巨人 4→10,和血量同一根阶梯,不会出现越打越亏。
+    const uint32_t extra = (uint32_t)sg_zombie_hp(type, level) - info->base_hp;
+    const uint32_t reward = info->base_reward + extra / 2u;
+    return (uint8_t)(reward > info->reward_cap ? info->reward_cap : reward);
 }
 
 int16_t sg_zombie_speed(sg_zombie_type_t type, uint8_t level)
@@ -83,6 +123,44 @@ uint8_t sg_giant_chance_pct(uint8_t level)
     if (level < ZOMBIES[SG_Z_GIANT].first_level) return 0;
     uint32_t pct = 10u + (uint32_t)(level - ZOMBIES[SG_Z_GIANT].first_level) * 2u;
     if (pct > 40u) pct = 40u;
+    return (uint8_t)pct;
+}
+
+int16_t sg_hazard_speed(sg_hazard_type_t type, uint8_t level)
+{
+    const sg_hazard_info_t *info = sg_hazard_info(type);
+    if (!info) return 0;
+    // 滚筒永远比僵尸快,否则"要躲的东西"会变成背景。每档 +4 px/s,但封顶 70:
+    // 再快就是一帧跨半条道,玩家在 30fps 下来不及看清它在哪条道上。
+    int32_t speed = info->base_speed + 4 * (int32_t)sg_tier_of(level);
+    if (speed > 70) speed = 70;
+    return (int16_t)speed;
+}
+
+uint16_t sg_hazard_interval_ms(uint8_t level)
+{
+    uint32_t interval = 5200;
+    const uint8_t tier = sg_tier_of(level);
+    // 和刷怪同一根 ×0.92 的曲线,但地板抬到 2400:滚筒是"额外要看的一路",
+    // 密到一个接一个贴脸滚过来就不是躲而是必中了。
+    for (uint8_t i = 0; i < tier; i++) interval = interval * 92u / 100u;
+    if (interval < 2400) interval = 2400;
+    return (uint16_t)interval;
+}
+
+uint8_t sg_fire_card_pct(uint8_t level)
+{
+    uint32_t pct = 10u + (uint32_t)sg_tier_of(level);
+    if (pct > 16u) pct = 16u;
+    return (uint8_t)pct;
+}
+
+uint8_t sg_heal_card_pct(uint8_t level)
+{
+    // 用户规则:回血卡比火力卡更稀。两条曲线在任何一个档位都不会交叉,
+    // 所以"血更缺、回血却更难捡"这句设计意图不会随着关卡涨没掉。
+    uint32_t pct = 4u + (uint32_t)sg_tier_of(level);
+    if (pct > 8u) pct = 8u;
     return (uint8_t)pct;
 }
 
@@ -177,6 +255,22 @@ static sg_bullet_t *bullet_slot(sg_game_t *game)
     return NULL;
 }
 
+static sg_hazard_t *hazard_slot(sg_game_t *game)
+{
+    for (int i = 0; i < SG_POOL_HAZARDS; i++) {
+        if (!game->hazards[i].alive) return &game->hazards[i];
+    }
+    return NULL;
+}
+
+static sg_card_t *card_slot(sg_game_t *game)
+{
+    for (int i = 0; i < SG_POOL_CARDS; i++) {
+        if (!game->cards[i].alive) return &game->cards[i];
+    }
+    return NULL;
+}
+
 static void start_wave(sg_game_t *game)
 {
     game->wave_total = sg_wave_total(game->level);
@@ -188,6 +282,8 @@ static void start_wave(sg_game_t *game)
 static void reset_run(sg_game_t *game)
 {
     memset(game->zombies, 0, sizeof(game->zombies));
+    memset(game->hazards, 0, sizeof(game->hazards));
+    memset(game->cards, 0, sizeof(game->cards));
     memset(game->bullets, 0, sizeof(game->bullets));
     memset(game->fx, 0, sizeof(game->fx));
     game->phase = SG_PHASE_PLAY;
@@ -202,6 +298,9 @@ static void reset_run(sg_game_t *game)
     game->reload_ms = WEAPONS[game->equipped].interval_ms;
     game->levelup_ms = 0;
     game->invuln_ms = 0;
+    game->fire_ms = 0;
+    game->streak = 0;
+    game->hazard_ms = SG_HAZARD_START_MS;   // 滚筒按"局"计时,不跟着波次重来
     start_wave(game);
 }
 
@@ -342,7 +441,9 @@ static void fire(sg_game_t *game)
     b->x = SG_PX_TO_POS(SG_PLAYER_X + SG_PLAYER_W);
     b->lane = (uint8_t)game->lane;
     b->speed = (int16_t)info->bullet_speed;
-    b->damage = info->damage;
+    // 火力卡是"双倍",不是"某一枪威力更大",所以按整把枪翻倍算:加特林 10→20 仍在 uint8_t 里。
+    // 定价只发生在出膛这一刻,已经飞出去的弹保持它出膛时的伤害,卡片到点也不会把半路的子弹改强。
+    b->damage = (uint8_t)(game->fire_ms > 0 ? info->damage * 2u : info->damage);
     b->life_ms = SG_BULLET_LIFE_MS;
     b->alive = true;
     game->reload_ms = info->interval_ms;
@@ -361,7 +462,7 @@ static void spawn_zombie(sg_game_t *game)
 
     z->x = SG_PX_TO_POS(SG_FIELD_W);
     z->lane = (uint8_t)(rng_next(game) % SG_LANE_COUNT);
-    z->hp = sg_zombie_hp(type);
+    z->hp = sg_zombie_hp(type, game->level);
     z->speed = sg_zombie_speed(type, game->level);
     z->flash_ms = 0;
     z->type = type;
@@ -369,10 +470,68 @@ static void spawn_zombie(sg_game_t *game)
     game->wave_spawned++;
 }
 
-static void hurt_player(sg_game_t *game, sg_fx_kind_t kind, int16_t x)
+static void spawn_hazard(sg_game_t *game)
 {
-    if (game->invuln_ms > 0) return;   // 无敌期间再撞不叠加,但僵尸照样消失
-    if (game->hp > 0) game->hp--;
+    sg_hazard_t *h = hazard_slot(game);
+    if (!h) return;   // 池子满(两只已在屏上)就跳过这一拍,下一轮再掷,不硬挤
+
+    h->x = SG_PX_TO_POS(SG_FIELD_W);
+    h->lane = (uint8_t)(rng_next(game) % SG_LANE_COUNT);
+    h->speed = sg_hazard_speed(SG_HZ_BARREL, game->level);
+    h->type = SG_HZ_BARREL;
+    h->alive = true;
+}
+
+// 卡片掉在被打死的那只僵尸身上:同一车道、同一个 x,玩家要么在这条道上接住,要么换过去。
+static void spawn_card(sg_game_t *game, sg_card_type_t type, int16_t x, uint8_t lane)
+{
+    sg_card_t *c = card_slot(game);
+    if (!c) return;   // 池子满就干脆不掉,而不是把玩家还没接到的那一张挤走
+
+    c->x = SG_PX_TO_POS(x);
+    c->lane = lane;
+    c->type = type;
+    c->alive = true;
+}
+
+// 满血时回血卡等于一张什么都不会发生的空卡,所以换成火力卡:吃到的每一张都得有事发生。
+static sg_card_type_t heal_or_fire(sg_game_t *game, sg_card_type_t type)
+{
+    if (type == SG_CARD_HEAL && game->hp >= SG_HP_MAX) return SG_CARD_FIRE;
+    return type;
+}
+
+static void roll_card_drop(sg_game_t *game, int16_t x, uint8_t lane)
+{
+    const uint8_t heal = sg_heal_card_pct(game->level);
+    const uint8_t fire = sg_fire_card_pct(game->level);
+    const uint8_t roll = (uint8_t)(rng_next(game) % 100u);
+    if (roll < heal) {
+        spawn_card(game, heal_or_fire(game, SG_CARD_HEAL), x, lane);
+    } else if (roll < (uint8_t)(heal + fire)) {
+        spawn_card(game, SG_CARD_FIRE, x, lane);
+    }
+}
+
+static void apply_card(sg_game_t *game, sg_card_type_t type, int16_t x, uint8_t lane)
+{
+    if (type == SG_CARD_FIRE) {
+        // 重复吃到只把 20 秒重新计满,不叠成四倍:双倍是这一张卡的上限。
+        game->fire_ms = SG_FIRE_MS;
+        fx_push(game, SG_FX_CARD_FIRE, x, sg_lane_y(lane), 420, 0);
+        return;
+    }
+    if (game->hp < SG_HP_MAX) game->hp++;   // 不许过量治疗,血格不会涨过上限
+    fx_push(game, SG_FX_CARD_HEAL, x, sg_lane_y(lane), 420, 0);
+}
+
+static void hurt_player(sg_game_t *game, sg_fx_kind_t kind, int16_t x, uint8_t damage)
+{
+    // 连杀链在"被蹭到"那一刻就断,无敌期也算断:否则玩家能靠 1 秒无敌把两只滚筒
+    // 和一只僵尸全白嫖掉,那条 10 只保底就变成"看谁卡得准"而不是"看谁躲得稳"。
+    game->streak = 0;
+    if (game->invuln_ms > 0) return;   // 无敌期间再撞不叠加,但来犯的那个照样消失
+    game->hp = (game->hp > damage) ? (uint8_t)(game->hp - damage) : 0;
     game->invuln_ms = SG_HURT_MS;
     fx_push(game, kind, x, sg_lane_y((uint8_t)game->lane), 320, 0);
     if (game->hp == 0) {
@@ -384,8 +543,7 @@ static void hurt_player(sg_game_t *game, sg_fx_kind_t kind, int16_t x)
 
 static void kill_zombie(sg_game_t *game, sg_zombie_t *z)
 {
-    const sg_zombie_info_t *info = sg_zombie_info(z->type);
-    const uint8_t reward = info ? info->reward : 0;
+    const uint8_t reward = sg_zombie_reward(z->type, game->level);
     z->alive = false;
     game->wave_killed++;
     if (game->kills < SG_KILLS_MAX) game->kills++;   // 四位显示封顶,和金钱一样不再涨
@@ -401,14 +559,51 @@ static void kill_zombie(sg_game_t *game, sg_zombie_t *z)
         game->money_earned = (uint16_t)(game->money_earned + reward);
     }
     fx_push(game, SG_FX_DEATH, SG_POS_TO_PX(z->x), sg_lane_y(z->lane), 300, reward);
+
+    // 掉落判定放在发钱之后:保底那一档先看连杀,攒满 10 只就一定给回血卡(满血时换成火力卡),
+    // 没满 10 只才按概率掷,所以"低概率 + 保底"两条路不会同时掉两张卡。
+    if (game->streak < 255) game->streak++;
+    const int16_t drop_x = SG_POS_TO_PX(z->x);
+    if (game->streak >= SG_STREAK_CARD) {
+        game->streak = 0;
+        spawn_card(game, heal_or_fire(game, SG_CARD_HEAL), drop_x, z->lane);
+        return;
+    }
+    roll_card_drop(game, drop_x, z->lane);
+}
+
+// 三种"贴到小人身上就算"的对象共用同一段横向重叠判定:车道不同一律不算,
+// 免得僵尸、滚筒、卡片各抄一份而其中一份忘记算上自己的宽度。
+static bool box_hits_player(int32_t x, uint8_t lane, uint8_t w, const sg_game_t *game)
+{
+    if (lane != (uint8_t)game->lane) return false;
+    const int32_t right = x + SG_PX_TO_POS(w);
+    return right >= SG_PX_TO_POS(SG_PLAYER_X) &&
+           x <= SG_PX_TO_POS(SG_PLAYER_X + SG_PLAYER_W);
 }
 
 bool sg_zombie_hits_player(const sg_zombie_t *zombie, const sg_game_t *game)
 {
-    if (!zombie->alive || zombie->lane != (uint8_t)game->lane) return false;
-    const int32_t right = zombie->x + SG_PX_TO_POS(ZOMBIES[zombie->type].w);
-    return right >= SG_PX_TO_POS(SG_PLAYER_X) &&
-           zombie->x <= SG_PX_TO_POS(SG_PLAYER_X + SG_PLAYER_W);
+    if (!zombie->alive) return false;
+    const sg_zombie_info_t *info = sg_zombie_info(zombie->type);
+    if (!info) return false;
+    return box_hits_player(zombie->x, zombie->lane, info->w, game);
+}
+
+bool sg_hazard_hits_player(const sg_hazard_t *hazard, const sg_game_t *game)
+{
+    if (!hazard->alive) return false;
+    const sg_hazard_info_t *info = sg_hazard_info(hazard->type);
+    if (!info) return false;
+    return box_hits_player(hazard->x, hazard->lane, info->w, game);
+}
+
+bool sg_card_hits_player(const sg_card_t *card, const sg_game_t *game)
+{
+    if (!card->alive) return false;
+    const sg_card_info_t *info = sg_card_info(card->type);
+    if (!info) return false;
+    return box_hits_player(card->x, card->lane, info->w, game);
 }
 
 static void step_zombies(sg_game_t *game, uint16_t dt_ms)
@@ -428,9 +623,9 @@ static void step_zombies(sg_game_t *game, uint16_t dt_ms)
 
         const int32_t right = z->x + SG_PX_TO_POS(ZOMBIES[z->type].w);
         if (sg_zombie_hits_player(z, game)) {
-            // 撞到小人:扣血、僵尸消失。它已经"用掉"了自己,不会留在原地反复啃。
+            // 撞到小人:扣 1 格、僵尸消失。它已经"用掉"了自己,不会留在原地反复啃。
             z->alive = false;
-            hurt_player(game, SG_FX_HURT, SG_POS_TO_PX(z->x));
+            hurt_player(game, SG_FX_HURT, SG_POS_TO_PX(z->x), 1);
             continue;
         }
         if (right <= house_right) {
@@ -447,6 +642,48 @@ static void step_zombies(sg_game_t *game, uint16_t dt_ms)
             break;
         }
         if (z->x < -SG_PX_TO_POS(64)) z->alive = false;   // 兜底:理论上到不了这里
+    }
+}
+
+static void step_hazards(sg_game_t *game, uint16_t dt_ms)
+{
+    for (int i = 0; i < SG_POOL_HAZARDS; i++) {
+        sg_hazard_t *h = &game->hazards[i];
+        if (!h->alive) continue;
+
+        const sg_hazard_info_t *info = sg_hazard_info(h->type);
+        if (!info) { h->alive = false; continue; }
+
+        h->x -= ((int32_t)h->speed << SG_POS_SHIFT) * dt_ms / 1000;
+        if (sg_hazard_hits_player(h, game)) {
+            h->alive = false;   // 撞完就滚走,不会停在小人身上反复结算
+            hurt_player(game, SG_FX_HURT, SG_POS_TO_PX(h->x), info->damage);
+            continue;
+        }
+        // 蹭到左边界就出画。这里既不扣血也不结束一局:滚筒不是"漏进老家的僵尸",
+        // 一次漏怪当场结束那条规则只属于僵尸,不然躲闪项会变成第二个 instant fail。
+        if (h->x <= -SG_PX_TO_POS(info->w)) h->alive = false;
+    }
+}
+
+static void step_cards(sg_game_t *game, uint16_t dt_ms)
+{
+    for (int i = 0; i < SG_POOL_CARDS; i++) {
+        sg_card_t *c = &game->cards[i];
+        if (!c->alive) continue;
+
+        const sg_card_info_t *info = sg_card_info(c->type);
+        if (!info) { c->alive = false; continue; }
+        c->x -= ((int32_t)info->speed << SG_POS_SHIFT) * dt_ms / 1000;
+        if (sg_card_hits_player(c, game)) {
+            const int16_t x = SG_POS_TO_PX(c->x);
+            const uint8_t lane = c->lane;
+            const sg_card_type_t type = c->type;
+            c->alive = false;
+            apply_card(game, type, x, lane);
+            continue;
+        }
+        if (c->x <= -SG_PX_TO_POS(info->w)) c->alive = false;   // 没接住,飘出左边界作废
     }
 }
 
@@ -468,6 +705,8 @@ static void step_bullets(sg_game_t *game, uint16_t dt_ms)
         for (int j = 0; j < SG_POOL_ZOMBIES; j++) {
             sg_zombie_t *z = &game->zombies[j];
             // 子弹只打得出膛那条车道:中途换道不会把已经飞出去的子弹拐到新车道。
+            // 这里刻意不看滚筒和卡片 —— 前者是"打不坏、只能躲",后者是"要接、不该误伤",
+            // 两边一旦被加进命中循环,用户定的这两条规则就同时失效。
             if (!z->alive || z->lane != b->lane) continue;
             const int32_t right = z->x + SG_PX_TO_POS(ZOMBIES[z->type].w);
             if (b->x > right) continue;
@@ -511,6 +750,13 @@ void sg_step(sg_game_t *game, uint16_t dt_ms)
         game->invuln_ms = 0;
     }
 
+    // 火力卡按"现实里的 20 秒"走,升关横幅那 1.8 秒也照扣:HUD 上那个秒数停下来会更假。
+    if (game->fire_ms > dt_ms) {
+        game->fire_ms -= dt_ms;
+    } else {
+        game->fire_ms = 0;
+    }
+
     if (game->levelup_ms > 0) {
         // 升关横幅期间:不刷怪也不判定过关,给玩家两秒喘口气去看商店。
         // 计时必须夹到 0:1800 不是 33 的整数倍,最后一格 (uint16_t)(18-33) 会绕成
@@ -521,6 +767,8 @@ void sg_step(sg_game_t *game, uint16_t dt_ms)
             game->levelup_ms = 0;
         }
         step_zombies(game, dt_ms);
+        step_hazards(game, dt_ms);
+        step_cards(game, dt_ms);
         step_bullets(game, dt_ms);
         step_fx(game, dt_ms);
         return;
@@ -534,6 +782,8 @@ void sg_step(sg_game_t *game, uint16_t dt_ms)
     }
 
     step_zombies(game, dt_ms);
+    step_hazards(game, dt_ms);
+    step_cards(game, dt_ms);
     step_bullets(game, dt_ms);
 
     const bool wave_done = (game->wave_spawned >= game->wave_total) &&
@@ -554,6 +804,15 @@ void sg_step(sg_game_t *game, uint16_t dt_ms)
                 spawn_zombie(game);
             }
         }
+    }
+
+    // 滚筒走的是另一条时钟:它不占波次出场名额,所以一波打到哪都有它插进来,
+    // 而波次打完、横幅挂出来的那 1.8 秒不会新刷(上面已经 return 掉了)。
+    if (game->hazard_ms > dt_ms) {
+        game->hazard_ms -= dt_ms;
+    } else {
+        game->hazard_ms = sg_hazard_interval_ms(game->level);
+        spawn_hazard(game);
     }
 
     step_fx(game, dt_ms);
