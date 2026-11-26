@@ -43,11 +43,12 @@ IMAGE_DIR = os.path.join(REPO_ROOT, "assets", "images")
 # change there shows up here as a wrong-sized canvas rather than stale art.
 SG_FIELD_W, SG_FIELD_H = 320, 240
 SG_HUD_H = 24
-SG_SHOP_H = 60                    # 底部武器条:图标 + 名字 + 价格三行
-SG_SHOP_TOP = SG_FIELD_H - SG_SHOP_H
 SG_LANE_TOP = SG_HUD_H + 4
 SG_LANE_COUNT = 3
-SG_LANE_H = (SG_SHOP_TOP - 4 - SG_LANE_TOP) // SG_LANE_COUNT
+# 底部武器条已撤掉:买枪换枪在暂停页的商店里,车道直接用满剩下的高度。
+SG_FIELD_BOTTOM = SG_FIELD_H - 4
+SG_LANE_H = (SG_FIELD_BOTTOM - SG_LANE_TOP) // SG_LANE_COUNT
+SG_LANE_BOTTOM = SG_LANE_TOP + SG_LANE_COUNT * SG_LANE_H
 SG_HOUSE_X, SG_HOUSE_W = 4, 28
 SG_PLAYER_X, SG_PLAYER_W, SG_PLAYER_H = 40, 20, 28
 SG_MUZZLE_X = SG_PLAYER_X + SG_PLAYER_W      # bullet and flash spawn column
@@ -57,10 +58,10 @@ SG_MUZZLE_X = SG_PLAYER_X + SG_PLAYER_W      # bullet and flash spawn column
 SLOT_ZOMBIE = (18, 30)
 SLOT_GIANT = (26, 36)
 SLOT_PLAYER = (SG_PLAYER_W, SG_PLAYER_H)
-SLOT_HOUSE = (SG_HOUSE_W, SG_SHOP_TOP - SG_LANE_TOP - 2)
+SLOT_HOUSE = (SG_HOUSE_W, SG_LANE_BOTTOM - SG_LANE_TOP - 2)
 SLOT_BULLET = (6, 3)
 SLOT_FX = (24, 24)
-SLOT_SHOP_ICON = (40, SG_SHOP_H - 46)        # 图标行,剩下两行给名字和价格
+SLOT_SHOP_ICON = (40, 14)         # 商店页每行左侧的枪械图标
 
 # 滚筒与卡片的画布就是 main/shooter_game.c 里 sg_hazard_info / sg_card_info 的
 # 碰撞盒:引擎往哪条线判定"蹭到小人",美术就得在那条线上结束。
@@ -85,8 +86,6 @@ PREVIEW_MOCK_SCALE = 2
 BG_FIELD = (26, 34, 48, 255)
 BG_FIELD_ALT = (29, 38, 54, 255)
 BG_HUD = (18, 22, 31, 255)
-BG_SHOP = (15, 20, 29, 255)
-BG_CELL = (30, 42, 60, 255)
 EDGE_LANE = (39, 50, 74, 255)
 EDGE_SHEET = (242, 193, 78, 255)
 
@@ -524,7 +523,7 @@ def house():
     full_w, full_h = SLOT_HOUSE
     f = Figure(full_w, full_h, rgb("1d1208"), seed=12)
     eave = 12
-    top = SG_SHOP_TOP - full_h                # field row of canvas row 0
+    top = SG_LANE_BOTTOM - full_h             # field row of canvas row 0
 
     def lane_row(lane):
         return SG_LANE_TOP + lane * SG_LANE_H + SG_LANE_H // 2 - top
@@ -1220,19 +1219,16 @@ def render_mock(sprites, path):
     grids = {ident: figure.grid(pose) for ident, _c, figure, pose in sprites}
     field = Sheet(SG_FIELD_W, SG_FIELD_H, PREVIEW_MOCK_SCALE, bg=BG_FIELD, chequer=40)
     field.fill(0, 0, SG_FIELD_W, SG_HUD_H, BG_HUD)
-    field.fill(0, SG_SHOP_TOP, SG_FIELD_W, SG_FIELD_H, BG_SHOP)
     for lane in range(SG_LANE_COUNT):
         y = SG_LANE_TOP + lane * SG_LANE_H
         if lane % 2:
             field.fill(0, y, SG_FIELD_W, y + SG_LANE_H, BG_FIELD_ALT)
         field.fill(0, y, SG_FIELD_W, y + 1, EDGE_LANE)
-    field.fill(0, SG_LANE_TOP + SG_LANE_COUNT * SG_LANE_H, SG_FIELD_W, SG_SHOP_TOP,
-               EDGE_LANE)
 
     def lane_bottom(lane):
         return SG_LANE_TOP + (lane + 1) * SG_LANE_H
 
-    field.blit(grids["spr_house"], SG_HOUSE_X, SG_SHOP_TOP - len(grids["spr_house"]))
+    field.blit(grids["spr_house"], SG_HOUSE_X, SG_LANE_BOTTOM - len(grids["spr_house"]))
     held = grids["spr_player_ak"]
     held_top = lane_bottom(1) - SG_LANE_H // 2 - len(held) // 2
     field.blit(held, HELD_ORIGIN_X, held_top)
@@ -1257,12 +1253,6 @@ def render_mock(sprites, path):
         mid = SG_LANE_TOP + SG_LANE_H // 2 - len(grid) // 2
         field.blit(grid, 108 + i * 22, mid)
 
-    cell_w = 56
-    for i, (kind, _label) in enumerate(WEAPON_KINDS):
-        x = 8 + i * (cell_w + 4)
-        field.fill(x, SG_SHOP_TOP + 4, x + cell_w, SG_SHOP_TOP + 36, BG_CELL)
-        grid = grids[f"spr_wpn_{kind}"]
-        field.blit(grid, x + (cell_w - len(grid[0])) // 2, SG_SHOP_TOP + 8)
     return field.save(path)
 
 

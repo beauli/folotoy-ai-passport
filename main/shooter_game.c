@@ -170,13 +170,6 @@ int16_t sg_lane_y(uint8_t lane)
     return (int16_t)(SG_LANE_TOP + lane * SG_LANE_H + SG_LANE_H / 2);
 }
 
-int16_t sg_shop_cell_x(sg_weapon_t weapon)
-{
-    if ((unsigned)weapon >= SG_WPN_COUNT) weapon = SG_WPN_PISTOL;
-    const int16_t cell = SG_FIELD_W / SG_WPN_COUNT;   // 320/5 = 64,五格正好铺满
-    return (int16_t)(weapon * cell + cell / 2);
-}
-
 int16_t sg_player_y(const sg_game_t *game)
 {
     return sg_lane_y((uint8_t)game->lane);
@@ -287,7 +280,6 @@ static void reset_run(sg_game_t *game)
     memset(game->bullets, 0, sizeof(game->bullets));
     memset(game->fx, 0, sizeof(game->fx));
     game->phase = SG_PHASE_PLAY;
-    game->focus = SG_FOCUS_FIELD;
     game->paused = false;
     game->save_dirty = false;
     game->hp = SG_HP_MAX;
@@ -312,7 +304,6 @@ void sg_init(sg_game_t *game, uint32_t seed, const sg_snapshot_t *snapshot)
     game->money = 0;
     game->owned_mask = 1u << SG_WPN_PISTOL;
     game->equipped = SG_WPN_PISTOL;
-    game->shop_cursor = SG_WPN_PISTOL;
 
     if (snapshot && snapshot->valid) {
         // 只接受自洽的快照:没拥有的枪不能是装备中的那把,否则 HUD 会显示一把买不到的枪。
@@ -331,7 +322,6 @@ void sg_init(sg_game_t *game, uint32_t seed, const sg_snapshot_t *snapshot)
         } else {
             game->equipped = SG_WPN_PISTOL;
         }
-        game->shop_cursor = game->equipped;
     }
     reset_run(game);
     if (snapshot && snapshot->valid) {
@@ -350,7 +340,6 @@ void sg_new_game(sg_game_t *game)
     game->money = 0;
     game->owned_mask = 1u << SG_WPN_PISTOL;
     game->equipped = SG_WPN_PISTOL;
-    game->shop_cursor = SG_WPN_PISTOL;
     reset_run(game);
 }
 
@@ -358,21 +347,12 @@ void sg_retry_run(sg_game_t *game)
 {
     // "再来一局"走这里,不走 sg_new_game:关卡、金币、已购武器一把不留地全部保留,
     // reset_run 只清场上状态、血、本局成绩。这就是"下一局可以继续用金币"的实现。
-    game->shop_cursor = game->equipped;
     reset_run(game);
 }
 
 bool sg_press_up(sg_game_t *game)
 {
     if (game->phase != SG_PHASE_PLAY) return false;
-    if (game->focus == SG_FOCUS_SHOP) {
-        if (game->shop_cursor == SG_WPN_PISTOL) {
-            game->focus = SG_FOCUS_FIELD;   // 光标已在第一格,再往上就是回车阵
-            return true;
-        }
-        game->shop_cursor = (sg_weapon_t)(game->shop_cursor - 1);
-        return true;
-    }
     if (game->lane > 0) { game->lane--; return true; }
     return false;
 }
@@ -380,49 +360,31 @@ bool sg_press_up(sg_game_t *game)
 bool sg_press_down(sg_game_t *game)
 {
     if (game->phase != SG_PHASE_PLAY) return false;
-    if (game->focus == SG_FOCUS_SHOP) {
-        if ((unsigned)game->shop_cursor + 1u < SG_WPN_COUNT) {
-            game->shop_cursor = (sg_weapon_t)(game->shop_cursor + 1);
-            return true;
-        }
-        return false;   // 最后一格:再往下不出界,退出商店统一走"往上回到第一格"
-    }
     if (game->lane < SG_LANE_COUNT - 1) { game->lane++; return true; }
-    // 已经在最下车道还往下按:光标落到商店条,并且停在手上这把枪,省一次找格子的操作。
-    game->focus = SG_FOCUS_SHOP;
-    game->shop_cursor = game->equipped;
-    return true;
+    return false;   // 最下车道:到边了,商店不在车阵里,入口在暂停页
 }
 
-bool sg_press_ok(sg_game_t *game)
+sg_shop_result_t sg_shop_apply(sg_game_t *game, sg_weapon_t weapon)
 {
-    if (game->phase != SG_PHASE_PLAY || game->focus != SG_FOCUS_SHOP) return false;
-
-    const sg_weapon_t weapon = game->shop_cursor;
+    if (game->phase != SG_PHASE_PLAY) return SG_SHOP_NONE;
     const sg_weapon_info_t *info = sg_weapon_info(weapon);
-    if (!info) return false;
-
-    const int16_t x = sg_shop_cell_x(weapon);
-    const int16_t y = (int16_t)(SG_SHOP_TOP + SG_SHOP_H / 2);
+    if (!info) return SG_SHOP_NONE;
 
     if (game->owned_mask & (1u << (unsigned)weapon)) {
-        if (game->equipped == weapon) return false;   // 手上就是这把,不重复给反馈
+        if (game->equipped == weapon) return SG_SHOP_NONE;
         game->equipped = weapon;
-        game->reload_ms = info->interval_ms;          // 换枪立刻按新枪的节奏重新上膛
-        fx_push(game, SG_FX_EQUIP, x, y, 260, 0);
-        return true;
+        game->reload_ms = info->interval_ms;   // 换枪立刻按新枪的节奏重新上膛
+        game->save_dirty = true;               // 装备中的枪也进断点,重启不会退回上一把
+        return SG_SHOP_EQUIPPED;
     }
-    if (game->money < info->price) {
-        fx_push(game, SG_FX_DENY, x, y, 320, 0);
-        return true;
-    }
+    if (game->money < info->price) return SG_SHOP_DENIED;
+
     game->money = (uint16_t)(game->money - info->price);
     game->owned_mask |= (uint8_t)(1u << (unsigned)weapon);
     game->equipped = weapon;
     game->reload_ms = info->interval_ms;
     game->save_dirty = true;   // 花钱买到的东西必须落盘,否则重启就白买
-    fx_push(game, SG_FX_BUY, x, y, 320, 0);
-    return true;
+    return SG_SHOP_BOUGHT;
 }
 
 bool sg_toggle_pause(sg_game_t *game)
@@ -758,7 +720,7 @@ void sg_step(sg_game_t *game, uint16_t dt_ms)
     }
 
     if (game->levelup_ms > 0) {
-        // 升关横幅期间:不刷怪也不判定过关,给玩家两秒喘口气去看商店。
+        // 升关横幅期间:不刷怪也不判定过关,给玩家两秒喘口气。
         // 计时必须夹到 0:1800 不是 33 的整数倍,最后一格 (uint16_t)(18-33) 会绕成
         // 6 万多,这个分支就再也出不去,下一关永远不刷怪。
         if (game->levelup_ms > dt_ms) {

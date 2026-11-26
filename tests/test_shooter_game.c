@@ -105,24 +105,21 @@ static void test_geometry(void)
 {
     assert(SG_FIELD_W == 320 && SG_FIELD_H == 240);
     assert(SG_LANE_TOP >= SG_HUD_H);
-    assert(SG_SHOP_TOP == SG_FIELD_H - SG_SHOP_H);
+    assert(SG_LANE_TOP + SG_LANE_COUNT * SG_LANE_H <= SG_FIELD_H - 4);
 
-    // 三条车道都要落在 HUD 与商店条之间,僵尸最高 36 px 也不能压到商店格上。
+    // 三条车道落在 HUD 与屏幕底边之间,最高 36 px 的巨人也不能压到 HUD 或出屏。
     for (uint8_t lane = 0; lane < SG_LANE_COUNT; lane++) {
         const int16_t y = sg_lane_y(lane);
-        assert(y > SG_HUD_H + 18);
-        assert(y < SG_SHOP_TOP - 18);
+        assert(y - 18 > SG_HUD_H);
+        assert(y + 18 <= SG_FIELD_H - 4);
     }
     assert(sg_lane_y(0) < sg_lane_y(1));
     assert(sg_lane_y(1) < sg_lane_y(2));
+    assert(sg_lane_y(1) - sg_lane_y(0) == SG_LANE_H);   // 车道等距
     assert(sg_lane_y(99) == sg_lane_y(SG_LANE_COUNT - 1));   // 越界夹住而不是算到屏外
 
-    // 商店五格铺满 320,每格中心都在屏内。
-    for (int w = 0; w < SG_WPN_COUNT; w++) {
-        const int16_t x = sg_shop_cell_x((sg_weapon_t)w);
-        assert(x >= 0 && x < SG_FIELD_W);
-    }
-    assert(sg_shop_cell_x(SG_WPN_GATLING) > sg_shop_cell_x(SG_WPN_MG));
+    // 底部武器条撤掉后,最下一道一直铺到屏幕底边附近,不再给商店格留位置。
+    assert(SG_LANE_TOP + SG_LANE_COUNT * SG_LANE_H > SG_FIELD_H - 12);
 }
 
 static void test_weapon_table_is_the_user_spec(void)
@@ -260,7 +257,6 @@ static void test_init_and_new_game(void)
     assert(g.hp == SG_HP_MAX && SG_HP_MAX == 5);
     assert(g.owned_mask == (1u << SG_WPN_PISTOL));   // 只有手枪
     assert(g.equipped == SG_WPN_PISTOL);
-    assert(g.focus == SG_FOCUS_FIELD);
     assert(g.paused == false);
     assert(g.wave_total == 3);
     assert(sg_alive_count(&g) == 0);
@@ -272,7 +268,6 @@ static void test_init_and_new_game(void)
     sg_init(&g, 7, &snap);
     assert(g.level == 12 && g.money == 180);
     assert(g.equipped == SG_WPN_AK47);
-    assert(g.shop_cursor == SG_WPN_AK47);
     assert(g.hp == SG_HP_MAX);
     assert(sg_wave_total(g.level) == 14);
 
@@ -289,7 +284,7 @@ static void test_init_and_new_game(void)
     assert(g.equipped == SG_WPN_PISTOL);
 }
 
-static void test_lane_and_shop_navigation(void)
+static void test_lane_navigation(void)
 {
     sg_game_t g;
     sg_init(&g, 42, NULL);
@@ -304,43 +299,25 @@ static void test_lane_and_shop_navigation(void)
     assert(g.lane == 1);
     assert(sg_press_down(&g));
     assert(g.lane == 2);
-    // 最下车道再往下:光标进商店条,并且停在手上这把枪上。
-    assert(sg_press_down(&g));
-    assert(g.focus == SG_FOCUS_SHOP);
-    assert(g.shop_cursor == SG_WPN_PISTOL);
+    // 商店整页搬进暂停页后,最下车道再往下只是到边:不再有"进商店条"这回事。
+    assert(!sg_press_down(&g));
+    assert(g.lane == 2);
 
-    assert(sg_press_down(&g));
-    assert(g.shop_cursor == SG_WPN_RIFLE);
-    sg_press_down(&g); sg_press_down(&g); sg_press_down(&g);
-    assert(g.shop_cursor == SG_WPN_GATLING);
-    assert(!sg_press_down(&g));          // 最后一格不再往下绕
-    assert(sg_press_up(&g));
-    assert(g.shop_cursor == SG_WPN_MG);
-
-    // 回到第一格后再往上才是回车阵。
-    assert(sg_press_up(&g));            // 机枪 -> AK
-    assert(g.shop_cursor == SG_WPN_AK47);
-    assert(sg_press_up(&g));            // AK -> 步枪
-    assert(sg_press_up(&g));            // 步枪 -> 手枪
-    assert(g.focus == SG_FOCUS_SHOP && g.shop_cursor == SG_WPN_PISTOL);
-    assert(sg_press_up(&g));
-    assert(g.focus == SG_FOCUS_FIELD);
-    assert(g.lane == 2);                 // 出来时人还在最下车道,不会瞬移回中间
-
-    // 车阵里 OK 什么都不做:三键下误触买枪比少一个快捷操作贵得多。
-    assert(!sg_press_ok(&g));
+    // 结束之后车道也不再动。
+    g.phase = SG_PHASE_OVER;
+    assert(!sg_press_up(&g));
+    assert(!sg_press_down(&g));
+    assert(g.lane == 2);
 }
 
-static void test_purchase_equip_and_deny(void)
+static void test_shop_apply_buy_equip_and_deny(void)
 {
     sg_game_t g;
     sg_init(&g, 5, NULL);
-    g.focus = SG_FOCUS_SHOP;
-    g.shop_cursor = SG_WPN_RIFLE;
 
-    // 钱不够:只给一次 DENY 反馈,钱与拥有集合都不动。
+    // 钱不够:只回 DENIED,钱与拥有集合都不动。
     assert(sg_shop_cell_state(&g, SG_WPN_RIFLE) == 0);
-    assert(sg_press_ok(&g));
+    assert(sg_shop_apply(&g, SG_WPN_RIFLE) == SG_SHOP_DENIED);
     assert(g.money == 0);
     assert(!(g.owned_mask & (1u << SG_WPN_RIFLE)));
     assert(g.equipped == SG_WPN_PISTOL);
@@ -349,35 +326,53 @@ static void test_purchase_equip_and_deny(void)
     // 刚好买得起:扣钱、入库、当场换装、置待存档。
     g.money = 50;
     assert(sg_shop_cell_state(&g, SG_WPN_RIFLE) == 1);
-    assert(sg_press_ok(&g));
+    assert(sg_shop_apply(&g, SG_WPN_RIFLE) == SG_SHOP_BOUGHT);
     assert(g.money == 0);
     assert(g.owned_mask & (1u << SG_WPN_RIFLE));
     assert(g.equipped == SG_WPN_RIFLE);
     assert(g.save_dirty);
     assert(sg_shop_cell_state(&g, SG_WPN_RIFLE) == 2);   // 已拥有
 
-    // 再按一次不重复扣钱,也不再反馈。
+    // 手上就是这把:什么都不变,也不重复扣钱。
     g.save_dirty = false;
-    assert(!sg_press_ok(&g));
+    assert(sg_shop_apply(&g, SG_WPN_RIFLE) == SG_SHOP_NONE);
     assert(g.money == 0);
     assert(!g.save_dirty);
 
-    // 换装已拥有的枪不动钱:先攒够加特林的钱。
+    // 换装已拥有的枪不动钱,但装备进断点,重启不会退回上一把。
     g.money = 400;
-    g.shop_cursor = SG_WPN_GATLING;
-    assert(sg_press_ok(&g));
+    assert(sg_shop_apply(&g, SG_WPN_GATLING) == SG_SHOP_BOUGHT);
     assert(g.money == 100);
     assert(g.equipped == SG_WPN_GATLING);
-    g.shop_cursor = SG_WPN_RIFLE;
-    assert(sg_press_ok(&g));
+    g.save_dirty = false;
+    assert(sg_shop_apply(&g, SG_WPN_RIFLE) == SG_SHOP_EQUIPPED);
     assert(g.money == 100);
     assert(g.equipped == SG_WPN_RIFLE);
+    assert(g.save_dirty);
 
     // 换枪立刻按新枪的间隔重新上膛,不然加特林换手枪会白送一梭子。
     g.reload_ms = 0;
-    g.shop_cursor = SG_WPN_GATLING;
-    assert(sg_press_ok(&g));
+    assert(sg_shop_apply(&g, SG_WPN_GATLING) == SG_SHOP_EQUIPPED);
     assert(g.reload_ms == sg_weapon_info(SG_WPN_GATLING)->interval_ms);
+
+    // 暂停里买东西照样生效:商店页能开是因为整局冻着,不必边躲边翻菜单。
+    assert(sg_toggle_pause(&g));
+    g.money = 50;
+    assert(sg_shop_apply(&g, SG_WPN_MG) == SG_SHOP_DENIED);   // 50 < 200
+    assert(g.money == 50);
+    g.money = 100;
+    assert(sg_shop_apply(&g, SG_WPN_AK47) == SG_SHOP_BOUGHT);
+    assert(g.money == 0);
+    assert(g.equipped == SG_WPN_AK47);
+    assert(sg_toggle_pause(&g));
+
+    // 越界武器与结束后的购买都不生效。
+    assert(sg_shop_apply(&g, SG_WPN_COUNT) == SG_SHOP_NONE);
+    g.phase = SG_PHASE_OVER;
+    g.money = 400;
+    assert(sg_shop_apply(&g, SG_WPN_MG) == SG_SHOP_NONE);
+    assert(g.money == 400);
+    assert(g.equipped == SG_WPN_AK47);
 }
 
 static void test_money_caps_and_rewards(void)
@@ -995,11 +990,9 @@ static void test_run_score_counts_earned_not_wallet(void)
     assert(g.money_earned == sg_zombie_reward(SG_Z_NORMAL, 1));
 
     // 花钱买枪:钱包瘦了,成绩不变 —— "累计金币"记的是赚到过多少,不是还剩多少。
-    g.focus = SG_FOCUS_SHOP;
-    g.shop_cursor = SG_WPN_RIFLE;
     g.money = 60;
     const uint16_t earned_before = g.money_earned;
-    assert(sg_press_ok(&g));                        // 步枪 50 元
+    assert(sg_shop_apply(&g, SG_WPN_RIFLE) == SG_SHOP_BOUGHT);   // 步枪 50 元
     assert(g.money == 10);
     assert(g.money_earned == earned_before);
 
@@ -1036,7 +1029,7 @@ static void test_game_over_and_pause(void)
     frames(&g, 200, 30);
     assert(sg_alive_count(&g) == alive);
 
-    // 游玩中长按 OK 暂停:僵尸与子弹一格都不动。
+    // 游玩中按确定暂停(应用层把确定键的短按直接映射到这里):僵尸与子弹一格都不动。
     sg_init(&g, 6, NULL);
     block_spawns(&g);
     sg_zombie_t *w = place(&g, SG_Z_NORMAL, 1, 200, 5);
@@ -1344,8 +1337,8 @@ int main(void)
     test_difficulty_ladder();
     test_hp_ramp_only_goes_up();
     test_init_and_new_game();
-    test_lane_and_shop_navigation();
-    test_purchase_equip_and_deny();
+    test_lane_navigation();
+    test_shop_apply_buy_equip_and_deny();
     test_money_caps_and_rewards();
     test_shots_to_kill_match_the_user_numbers();
     test_bullet_only_hits_its_own_lane();

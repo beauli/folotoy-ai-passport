@@ -91,9 +91,9 @@ npx --yes lv_font_conv@1.5.3 \
 | [`images/readme-hardware-specs.png`](images/readme-hardware-specs.png) | 2172 × 724，PNG RGBA | 保留为可选技术参考图，不再用于首页主视觉。于 2026-09-17 使用内置图像生成工具为本仓库生成；已根据文档中的硬件能力契约核对图中的六项标签与参数。 |
 | [`images/logo-wordmark.png`](images/logo-wordmark.png) | 1648 × 336，PNG RGBA | 从仓库原始 `images/logo.png` 中精确裁切并去除背景的黑色字标；用于中英文项目 README 的浅色主题。 |
 | [`images/logo-wordmark-dark.png`](images/logo-wordmark-dark.png) | 1648 × 336，PNG RGBA | 提取字标的白色版本；README 使用 `<picture>` 在 GitHub 深色主题下显示。 |
-| [`images/shooter_sprites.c`](images/shooter_sprites.c) | C 源文件 456,747 字节，4,877 行 | 射手游戏战场的生成贴图：20 张预乘 alpha 的 ARGB8888 图片，像素数据共 71,496 字节。见下文[射手战场位图贴图](#射手战场位图贴图)。 |
-| [`images/shooter_sprites.h`](images/shooter_sprites.h) | 头文件 2,688 字节，57 行 | 上述贴图的 `extern` 声明列表，以及界面定位贴图时要用的四个对齐宏。 |
-| [`images/shooter_sprites_preview.png`](images/shooter_sprites_preview.png) | 704 × 1496，PNG | 4 倍大图：每张贴图旁边标出它在引擎里的绘制框。仅供人工核对，不参与编译。 |
+| [`images/shooter_sprites.c`](images/shooter_sprites.c) | C 源文件 519,364 字节，5,557 行 | 射手游戏战场的生成贴图：23 张预乘 alpha 的 ARGB8888 图片，像素数据共 81,272 字节。见下文[射手战场位图贴图](#射手战场位图贴图)。 |
+| [`images/shooter_sprites.h`](images/shooter_sprites.h) | 头文件 2,975 字节，63 行 | 上述贴图的 `extern` 声明列表，以及界面定位贴图时要用的四个对齐宏。 |
+| [`images/shooter_sprites_preview.png`](images/shooter_sprites_preview.png) | 704 × 1892，PNG | 4 倍大图：每张贴图旁边标出它在引擎里的绘制框。仅供人工核对，不参与编译。 |
 | [`images/shooter_battlefield_preview.png`](images/shooter_battlefield_preview.png) | 640 × 480，PNG | 2 倍仿真战图：按界面用的同一套几何，把贴图摆进真正的 320 × 240 战场。仅供人工核对，不参与编译。 |
 
 - 使用描述性命名，并记录尺寸、像素格式、转换步骤与目标路径。
@@ -111,10 +111,10 @@ npx --yes lv_font_conv@1.5.3 \
 | --- | --- |
 | 生成脚本 | [`../tools/gen_shooter_sprites.py`](../tools/gen_shooter_sprites.py) —— 只用 Python 标准库，不需要图像编辑器或任何第三方像素素材 |
 | 命令 | 在仓库根目录执行 `python3 tools/gen_shooter_sprites.py`；一次运行同时重写两份生成源码和两张预览图 |
-| 产物 | 20 个 `const lv_image_dsc_t` 符号，全部以 `spr_*` 命名：普通僵尸与巨人僵尸各有行走帧和中弹帧，五把枪各一张“射手 + 枪”合成图（`spr_player_pistol` … `spr_player_gatling`），再加房子、子弹、四张特效画布和五个商店图标 |
+| 产物 | 23 个 `const lv_image_dsc_t` 符号，全部以 `spr_*` 命名：普通僵尸与巨人僵尸各有行走帧和中弹帧，五把枪各一张“射手 + 枪”合成图（`spr_player_pistol` … `spr_player_gatling`），再加房子、子弹、四张特效画布、滚筒、两张掉落卡片和商店页要用的五个武器图标 |
 | 像素格式 | 预乘 alpha 的 ARGB8888（`LV_IMAGE_FLAGS_PREMULTIPLIED`），`stride = 宽 * 4`，`LV_COLOR_FORMAT_ARGB8888`，并用 `LV_ATTRIBUTE_MEM_ALIGN` 对齐 |
-| Flash 开销 | 像素数据 71,496 字节，全部 `const`，另加描述符本身；不会复制进 RAM，这在无 PSRAM 的 ESP32-C3 上很关键 |
-| 几何 | 画布尺寸在脚本里按 `main/shooter_game.h` 的同一条公式推导（车道框、房子框、角色框、武器条高度），美术与碰撞框不会悄悄走偏 |
+| Flash 开销 | 像素数据 81,272 字节，全部 `const`，另加描述符本身；不会复制进 RAM，这在无 PSRAM 的 ESP32-C3 上很关键 |
+| 几何 | 画布尺寸在脚本里按 `main/shooter_game.h` 的同一条公式推导（车道框、房子框、角色框），美术与碰撞框不会悄悄走偏 |
 | 目标放置路径 | 通过 `main/CMakeLists.txt` 里的 `target_sources()` 编进 `main` 组件，并把 `assets/images` 加入其头文件搜索路径；页面代码 `#include "shooter_sprites.h"` |
 | 许可 | 为本仓库原创的美术，不含任何第三方素材 |
 

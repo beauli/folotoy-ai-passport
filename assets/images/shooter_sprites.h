@@ -21,7 +21,7 @@ extern const lv_image_dsc_t spr_zombie_hit;
 extern const lv_image_dsc_t spr_giant;
 /* 巨人僵尸中弹提亮帧。 26x36 */
 extern const lv_image_dsc_t spr_giant_hit;
-/* 老家(贴战场左边缘,底部对齐)。 28x150 */
+/* 老家(贴战场左边缘,底部对齐)。 28x205 */
 extern const lv_image_dsc_t spr_house;
 /* 子弹拖尾。 6x3 */
 extern const lv_image_dsc_t spr_bullet;

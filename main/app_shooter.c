@@ -2,8 +2,9 @@
 //
 // 画面按 320x240 横屏排,几何取自 main/shooter_game.h 的同一组常量,
 // 所以引擎判定和像素位置不会各自算一套。本文件只管"把它画出来":
-// 主页(玩到哪了 + 继续/新开)、战斗页(顶部状态、三条车道、底部武器条),
+// 主页(玩到哪了 + 继续/新开)、战斗页(顶部状态 + 三条车道)、商店页,
 // 外加暂停与失败两张独立整页:进页时战场整页卸掉,回来再按引擎状态原地重画。
+// 买枪与换枪都在商店页完成,而商店只能从暂停页进,所以购物时战斗一定是停的。
 //
 // 线程模型:按键回调只入队(它跑在 esp_timer 任务上);唯一一个应用任务串行做
 // 三件事——处理按键、推进引擎、同步 LVGL 对象。引擎因此不需要额外的数据锁,
@@ -42,7 +43,7 @@ static const char *TAG = "shooter";
 
 // ---- 配色:夜色靶场,深色底 + 琥珀状态色 ----
 // 战场上的角色、房子、子弹和特效现在都是 shooter_sprites.h 里的位图,自带的
-// 明暗就是它们的颜色;这里只留 HUD、车道分隔线、武器条和两张独立整页的底色。
+// 明暗就是它们的颜色;这里只留 HUD、车道分隔线、商店页和两张独立整页的底色。
 #define C_BG          0x12161F
 #define C_FIELD       0x1A2230
 #define C_LANE_EDGE   0x27324A
@@ -64,8 +65,6 @@ static const char *TAG = "shooter";
 #define C_PANEL       0x1E2A3C
 #define C_HINT        0x8FA3C0
 
-#define SHOP_CELL_W  (SG_FIELD_W / SG_WPN_COUNT)
-
 // 商店图标与"手持哪把枪"两张表都按 sg_weapon_t 的顺序排,新增武器时两处一起加。
 static const lv_image_dsc_t *const WPN_ICON[SG_WPN_COUNT] = {
     &spr_wpn_pistol, &spr_wpn_rifle, &spr_wpn_ak, &spr_wpn_mg, &spr_wpn_gatling,
@@ -79,6 +78,7 @@ typedef enum {
     PAGE_HOME = 0,
     PAGE_PLAY,
     PAGE_PAUSE,
+    PAGE_SHOP,
     PAGE_OVER,
 } app_page_t;
 
@@ -129,9 +129,6 @@ static lv_obj_t *s_barrel[SG_POOL_HAZARDS];          // 滚筒:打不坏,所以�
 static lv_obj_t *s_card[SG_POOL_CARDS];              // 飘过来的卡片,吃到才消失
 static lv_obj_t *s_fx[SG_POOL_FX][2];               // 0=特效贴图 1=飘字/色块
 static lv_obj_t *s_banner;
-static lv_obj_t *s_cell[SG_WPN_COUNT];
-static lv_obj_t *s_cell_name[SG_WPN_COUNT];
-static lv_obj_t *s_cell_price[SG_WPN_COUNT];
 
 static slot_state_t s_zst[SG_POOL_ZOMBIES];
 static slot_state_t s_bst[SG_POOL_BULLETS];
@@ -144,7 +141,6 @@ static uint8_t s_player_blink;               // 无敌闪烁:0 画,1 藏
 static uint8_t s_pip_bits = 0xFF;
 static uint16_t s_fx_ttl[SG_POOL_FX];      // 用于判断槽位是不是被重新压入
 static uint8_t s_fx_kind[SG_POOL_FX];
-static uint16_t s_cell_stamp[SG_WPN_COUNT];  // 拥有/装备/光标压成两个比特位
 static bool s_banner_on;
 
 // 一局结束只处理一次:并成绩、落盘、进失败页。不然每拍都会往 NVS 重写一遍。
@@ -152,11 +148,28 @@ static bool s_over_handled;
 static bool s_over_new_record;
 
 // ---- 暂停页(和失败页一样是独立整页,战场页在此期间被卸掉) ----
-#define PAUSE_ITEMS 2
+#define PAUSE_ITEMS 3
 static lv_obj_t *s_pause_scr;
 static lv_obj_t *s_pause_items[PAUSE_ITEMS];
 static lv_obj_t *s_pause_item_labels[PAUSE_ITEMS];
 static int s_pause_cursor;
+
+// ---- 商店页(只能从暂停页进,战斗一直是冻住的) ----
+// 一行一把枪:图标 + 名字 + 伤害 + 价格/已有/已装备,最后一行是"返回暂停"。
+#define SHOP_ITEMS    (SG_WPN_COUNT + 1)
+#define SHOP_ROW_X    12
+#define SHOP_ROW_W    296
+#define SHOP_ROW_H    28
+#define SHOP_ROW_GAP   2
+#define SHOP_ROW_TOP  40
+#define SHOP_MSG_MS  900   // "金币不足"在选中行停留多久
+static lv_obj_t *s_shop_scr;
+static lv_obj_t *s_shop_money;
+static lv_obj_t *s_shop_rows[SHOP_ITEMS];
+static lv_obj_t *s_shop_status[SG_WPN_COUNT];
+static int s_shop_cursor;
+static int8_t s_shop_msg_row = -1;
+static uint16_t s_shop_msg_ms;
 
 // ---- 失败页(独立整页,战场整页卸掉后才画,不跟 HUD 抢对象池) ----
 #define OVER_ITEMS        2
@@ -286,6 +299,13 @@ static void store_flush(void)
 }
 
 // ---- 主页 ----
+// 竖向按"标题 10 / 战绩带 40..128 / 两个条目 136..210 / 按键提示 216..236"排,
+// 每块都留出下一块的起点,免得提示行压在按钮上、两行战绩互相叠字。
+#define HOME_BAND_H      88
+#define HOME_ITEM_TOP    136
+#define HOME_ITEM_H       34
+#define HOME_ITEM_STRIDE  40
+#define HOME_KEYS_Y      216
 static void home_set_cursor(int idx)
 {
     if (s_home_count <= 0) return;
@@ -331,7 +351,10 @@ static void home_refresh(void)
     for (int i = 0; i < 2; i++) {
         if (i < s_home_count) {
             show_obj(s_home_items[i], true);
-            lv_obj_set_y(s_home_items[i], s_home_count > 1 ? 152 + i * 44 : 168);
+            lv_obj_set_y(s_home_items[i], s_home_count > 1
+                                              ? HOME_ITEM_TOP + i * HOME_ITEM_STRIDE
+                                              : HOME_ITEM_TOP + (HOME_ITEM_STRIDE + HOME_ITEM_H) / 2
+                                                    - HOME_ITEM_H / 2);
         } else {
             show_obj(s_home_items[i], false);
         }
@@ -350,37 +373,38 @@ static void home_build(void)
     set_text(title, "射手游戏");
     lv_obj_set_pos(title, 24, 10);
 
-    // 背景这块就是"玩到哪了":关卡、身家、手上这把枪。
+    // 背景这块就是"玩到哪了":三行各占一条,关卡 / 装备+玩法 / 历史最高互不叠字。
     lv_obj_t *band = panel_style(lv_obj_create(s_home_scr), C_FIELD, 6);
     lv_obj_set_pos(band, 16, 40);
-    lv_obj_set_size(band, 288, 96);
+    lv_obj_set_size(band, 288, HOME_BAND_H);
     lv_obj_set_style_border_width(band, 1, 0);
     lv_obj_set_style_border_color(band, lv_color_hex(C_LANE_EDGE), 0);
 
     s_home_summary = make_label(band, &app_font_20, C_HUD_TEXT);
-    lv_obj_align(s_home_summary, LV_ALIGN_TOP_MID, 0, 12);
+    lv_obj_set_pos(s_home_summary, 14, 8);
 
     lv_obj_t *gear_label = make_label(band, &app_font_16, C_HINT);
     set_text(gear_label, "装备");
-    lv_obj_align(gear_label, LV_ALIGN_BOTTOM_LEFT, 20, -14);
+    lv_obj_set_pos(gear_label, 14, 40);
     s_home_gear = make_label(band, &app_font_16, C_MONEY);
     lv_obj_align_to(s_home_gear, gear_label, LV_ALIGN_OUT_RIGHT_MID, 6, 0);
 
-    // 历史最高:值靠右对齐,标签贴在它左边,没有记录时两条一起藏起来。
-    s_home_best = make_label(band, &app_font_16, C_HUD_TEXT);
-    lv_obj_align(s_home_best, LV_ALIGN_BOTTOM_RIGHT, -16, -14);
-    s_home_best_label = make_label(band, &app_font_16, C_HINT);
-    set_text(s_home_best_label, "最高");
-    lv_obj_align_to(s_home_best_label, s_home_best, LV_ALIGN_OUT_LEFT_MID, -6, 0);
-
     lv_obj_t *hint = make_label(band, &app_font_16, C_HINT);
     set_text(hint, "自动开火 · 打死拿钱");
-    lv_obj_align(hint, LV_ALIGN_BOTTOM_RIGHT, -16, -14);
+    lv_obj_align(hint, LV_ALIGN_TOP_RIGHT, -14, 40);
+
+    // 历史最高单独一行:断点是"打到哪",这行是"最好打到哪",两者可以完全不同。
+    // 和"装备"行一样左锚定 —— 数值是右对齐的话,填字后向左变宽会把"最高"压住。
+    s_home_best_label = make_label(band, &app_font_16, C_HINT);
+    set_text(s_home_best_label, "最高");
+    lv_obj_set_pos(s_home_best_label, 14, 64);
+    s_home_best = make_label(band, &app_font_16, C_HUD_TEXT);
+    lv_obj_align_to(s_home_best, s_home_best_label, LV_ALIGN_OUT_RIGHT_MID, 6, 0);
 
     for (int i = 0; i < 2; i++) {
         lv_obj_t *item = panel_style(lv_obj_create(s_home_scr), C_CELL, 6);
-        lv_obj_set_size(item, 272, 36);
-        lv_obj_set_pos(item, 24, 152 + i * 44);
+        lv_obj_set_size(item, 272, HOME_ITEM_H);
+        lv_obj_set_pos(item, 24, HOME_ITEM_TOP + i * HOME_ITEM_STRIDE);
         lv_obj_set_style_border_width(item, 1, 0);
         lv_obj_set_style_border_color(item, lv_color_hex(C_LANE_EDGE), 0);
         s_home_items[i] = item;
@@ -390,7 +414,7 @@ static void home_build(void)
 
     lv_obj_t *keys = make_label(s_home_scr, &app_font_16, C_HINT);
     set_text(keys, "上/下 选择,确定 开始");
-    lv_obj_set_pos(keys, 24, 222);
+    lv_obj_set_pos(keys, 24, HOME_KEYS_Y);
 
     s_home_cursor = 0;
     home_refresh();
@@ -415,7 +439,6 @@ static void play_build(void)
     memset(s_xst, 0, sizeof(s_xst));
     memset(s_fx_ttl, 0, sizeof(s_fx_ttl));
     for (int i = 0; i < SG_POOL_FX; i++) s_fx_kind[i] = SG_FX_KIND_COUNT;
-    for (int i = 0; i < SG_WPN_COUNT; i++) s_cell_stamp[i] = 0xFFFF;
     s_player_y = -1;
     s_player_src = NULL;
     s_player_blink = 0xFF;
@@ -444,7 +467,7 @@ static void play_build(void)
         lv_obj_set_y(sep, SG_LANE_TOP + i * SG_LANE_H - 2);
     }
 
-    // 家:一整栋楼,从 HUD 下方铺到武器条顶上,三条车道的左边界都归它。
+    // 家:一整栋楼,从 HUD 下方铺到最下一道的底边,三条车道的左边界都归它。
     // 贴图自己带尺寸,所以只定位不设大小。
     s_house = lv_image_create(s_play_scr);
     lv_image_set_src(s_house, &spr_house);
@@ -513,28 +536,7 @@ static void play_build(void)
     lv_obj_align(s_banner, LV_ALIGN_TOP_MID, 0, 44);
     show_obj(s_banner, false);
 
-    // 底部武器条:五格,图标 + 名字 + 价格/已有/已装备三行
-    lv_obj_t *strip = panel_style(lv_obj_create(s_play_scr), C_SHOP_BG, 0);
-    lv_obj_set_pos(strip, 0, SG_SHOP_TOP);
-    lv_obj_set_size(strip, SG_FIELD_W, SG_SHOP_H);
-    for (int i = 0; i < SG_WPN_COUNT; i++) {
-        lv_obj_t *cell = panel_style(lv_obj_create(strip), C_CELL, 4);
-        lv_obj_set_pos(cell, i * SHOP_CELL_W + 2, 2);
-        lv_obj_set_size(cell, SHOP_CELL_W - 4, SG_SHOP_H - 4);
-        lv_obj_set_style_border_width(cell, 1, 0);
-        lv_obj_set_style_border_color(cell, lv_color_hex(C_LANE_EDGE), 0);
-        s_cell[i] = cell;
-        // 图标不参与同步:哪一格买不买得起,由名字和价格的明暗说,图本身不动。
-        lv_obj_t *icon = lv_image_create(cell);
-        lv_image_set_src(icon, WPN_ICON[i]);
-        lv_obj_align(icon, LV_ALIGN_TOP_MID, 0, 0);
-        s_cell_name[i] = make_label(cell, &app_font_16, C_HUD_TEXT);
-        set_text(s_cell_name[i], sg_weapon_info((sg_weapon_t)i)->name);
-        lv_obj_align(s_cell_name[i], LV_ALIGN_TOP_MID, 0, SG_SPR_SHOP_ICON_H);
-        s_cell_price[i] = make_label(cell, &app_font_16, C_PRICE);
-        lv_obj_align(s_cell_price[i], LV_ALIGN_BOTTOM_MID, 0, -1);
-    }
-
+    // 底部武器条已经撤掉:买枪换枪都在暂停里的商店页,车道直接用满剩下的高度。
     lv_screen_load(s_play_scr);
 
     // 战场页对象最多,而 lv_image 又比原来的矩形面板占得多一点(像素本身在 Flash,
@@ -567,7 +569,8 @@ static void pause_set_cursor(int idx)
 }
 
 // 暂停也是独立整页:战场页先卸掉,回来时按引擎里的状态原地重画,所以这一局不会走形。
-static void pause_build(void)
+// cursor 是进页时光标停哪一项:从战斗进来停在"继续游戏",从商店退回则停在"商店"。
+static void pause_build(int cursor)
 {
     s_text_used = 0;
     s_pause_scr = lv_obj_create(NULL);
@@ -581,10 +584,14 @@ static void pause_build(void)
     set_text(title, "已暂停");
     lv_obj_set_pos(title, 32, 8);
 
+    lv_obj_t *hint = make_label(s_pause_scr, &app_font_16, C_HINT);
+    set_text(hint, "上/下 选择,确定 确认");
+    lv_obj_align(hint, LV_ALIGN_TOP_RIGHT, -16, 12);
+
     // 停下来先看清自己的家底:打到哪、还剩几格血、兜里多少、手上哪把。
     lv_obj_t *box = panel_style(lv_obj_create(s_pause_scr), C_PANEL, 6);
     lv_obj_set_pos(box, 16, 44);
-    lv_obj_set_size(box, 288, 94);
+    lv_obj_set_size(box, 288, 90);
     lv_obj_set_style_border_width(box, 1, 0);
     lv_obj_set_style_border_color(box, lv_color_hex(C_LANE_EDGE), 0);
 
@@ -601,7 +608,7 @@ static void pause_build(void)
     for (int i = 0; i < 4; i++) {
         lv_obj_t *cap = make_label(box, &app_font_16, C_HINT);
         set_text(cap, row_caps[i]);
-        lv_obj_set_pos(cap, 14, 5 + i * 22);
+        lv_obj_set_pos(cap, 14, 5 + i * 21);
         lv_obj_t *val = make_label(box, &app_font_16, i == 2 ? C_MONEY : C_HUD_TEXT);
         set_text(val, values[i]);
         lv_obj_align_to(val, cap, LV_ALIGN_OUT_RIGHT_MID, 10, 0);
@@ -609,8 +616,8 @@ static void pause_build(void)
 
     for (int i = 0; i < PAUSE_ITEMS; i++) {
         lv_obj_t *item = panel_style(lv_obj_create(s_pause_scr), C_CELL, 6);
-        lv_obj_set_size(item, 272, 32);
-        lv_obj_set_pos(item, 24, 146 + i * 34);
+        lv_obj_set_size(item, 272, SHOP_ROW_H);
+        lv_obj_set_pos(item, 24, 140 + i * 32);
         lv_obj_set_style_border_width(item, 1, 0);
         lv_obj_set_style_border_color(item, lv_color_hex(C_LANE_EDGE), 0);
         s_pause_items[i] = item;
@@ -618,14 +625,155 @@ static void pause_build(void)
         lv_obj_center(s_pause_item_labels[i]);
     }
     set_text(s_pause_item_labels[0], "继续游戏");
-    set_text(s_pause_item_labels[1], "回主页");
+    set_text(s_pause_item_labels[1], "商店");
+    set_text(s_pause_item_labels[2], "回主页");
 
-    lv_obj_t *hint = make_label(s_pause_scr, &app_font_16, C_HINT);
-    set_text(hint, "上/下 选择,确定 开始");
-    lv_obj_set_pos(hint, 24, 216);
-
-    pause_set_cursor(0);
+    pause_set_cursor(cursor);
     lv_screen_load(s_pause_scr);
+}
+
+// ---- 商店页 ----
+static void shop_destroy(void)
+{
+    if (!s_shop_scr) return;
+    lv_obj_delete(s_shop_scr);
+    s_shop_scr = NULL;
+}
+
+// 商店页只有按键改状态和"金币不足"到点才重写这几行,不参与每拍同步。
+static void shop_refresh(void)
+{
+    char text[TEXT_BYTES];
+    snprintf(text, sizeof(text), "$%u", s_game.money);
+    set_text(s_shop_money, text);
+
+    for (int i = 0; i < SG_WPN_COUNT; i++) {
+        const sg_weapon_t weapon = (sg_weapon_t)i;
+        const sg_weapon_info_t *info = sg_weapon_info(weapon);
+        const uint8_t state = sg_shop_cell_state(&s_game, weapon);
+        const bool equipped = s_game.equipped == weapon;
+        const bool selected = (i == s_shop_cursor);
+        const bool denied = (s_shop_msg_ms > 0 && s_shop_msg_row == i);
+
+        if (denied) {
+            set_text(s_shop_status[i], "金币不足");
+        } else if (state == 2) {
+            set_text(s_shop_status[i], equipped ? "已装备" : "已有");
+        } else {
+            snprintf(text, sizeof(text), "$%u", info->price);
+            set_text(s_shop_status[i], text);
+        }
+        lv_obj_set_style_text_color(s_shop_status[i],
+            lv_color_hex(denied || state == 0 ? C_DENY :
+                         (state == 2 ? C_OWNED : C_PRICE)), 0);
+
+        lv_obj_set_style_bg_color(s_shop_rows[i],
+            lv_color_hex(selected ? C_CELL_ON : C_CELL), 0);
+        lv_obj_set_style_border_color(s_shop_rows[i],
+            lv_color_hex(selected ? C_SELECT : (equipped ? C_PRICE : C_LANE_EDGE)), 0);
+        lv_obj_set_style_border_width(s_shop_rows[i], selected ? 2 : 1, 0);
+    }
+
+    // 最后一行是"返回暂停":只有光标样式会变,文案固定。
+    const bool back = (s_shop_cursor == SG_WPN_COUNT);
+    lv_obj_set_style_bg_color(s_shop_rows[SG_WPN_COUNT],
+        lv_color_hex(back ? C_CELL_ON : C_CELL), 0);
+    lv_obj_set_style_border_color(s_shop_rows[SG_WPN_COUNT],
+        lv_color_hex(back ? C_SELECT : C_LANE_EDGE), 0);
+    lv_obj_set_style_border_width(s_shop_rows[SG_WPN_COUNT], back ? 2 : 1, 0);
+}
+
+static void shop_clear_msg(void)
+{
+    s_shop_msg_row = -1;
+    s_shop_msg_ms = 0;
+}
+
+static void shop_set_cursor(int idx)
+{
+    if (idx < 0) idx = 0;
+    if (idx >= SHOP_ITEMS) idx = SHOP_ITEMS - 1;
+    s_shop_cursor = idx;
+    shop_clear_msg();
+    shop_refresh();
+}
+
+static void shop_build(int cursor)
+{
+    s_text_used = 0;
+    s_shop_scr = lv_obj_create(NULL);
+    panel_style(s_shop_scr, C_SHOP_BG, 0);
+    lv_obj_set_size(s_shop_scr, SG_FIELD_W, SG_FIELD_H);
+
+    lv_obj_t *accent = panel_style(lv_obj_create(s_shop_scr), C_SELECT, 2);
+    lv_obj_set_size(accent, 6, 26);
+    lv_obj_set_pos(accent, 16, 8);
+    lv_obj_t *title = make_label(s_shop_scr, &app_font_20, C_HUD_TEXT);
+    set_text(title, "商店");
+    lv_obj_set_pos(title, 32, 8);
+    s_shop_money = make_label(s_shop_scr, &app_font_20, C_MONEY);
+    lv_obj_align(s_shop_money, LV_ALIGN_TOP_RIGHT, -16, 8);
+
+    for (int i = 0; i < SG_WPN_COUNT; i++) {
+        const sg_weapon_info_t *info = sg_weapon_info((sg_weapon_t)i);
+        lv_obj_t *row = panel_style(lv_obj_create(s_shop_scr), C_CELL, 4);
+        lv_obj_set_pos(row, SHOP_ROW_X, SHOP_ROW_TOP + i * (SHOP_ROW_H + SHOP_ROW_GAP));
+        lv_obj_set_size(row, SHOP_ROW_W, SHOP_ROW_H);
+        lv_obj_set_style_border_width(row, 1, 0);
+        lv_obj_set_style_border_color(row, lv_color_hex(C_LANE_EDGE), 0);
+        s_shop_rows[i] = row;
+
+        lv_obj_t *icon = lv_image_create(row);
+        lv_image_set_src(icon, WPN_ICON[i]);
+        lv_obj_align(icon, LV_ALIGN_LEFT_MID, 10, 0);
+
+        lv_obj_t *name = make_label(row, &app_font_16, C_HUD_TEXT);
+        set_text(name, info->name);
+        lv_obj_align(name, LV_ALIGN_LEFT_MID, 58, 0);
+
+        char text[TEXT_BYTES];
+        snprintf(text, sizeof(text), "伤 %u", info->damage);
+        lv_obj_t *damage = make_label(row, &app_font_16, C_HINT);
+        set_text(damage, text);
+        lv_obj_align(damage, LV_ALIGN_LEFT_MID, 118, 0);
+
+        s_shop_status[i] = make_label(row, &app_font_16, C_PRICE);
+        lv_obj_align(s_shop_status[i], LV_ALIGN_RIGHT_MID, -8, 0);
+    }
+
+    lv_obj_t *back = panel_style(lv_obj_create(s_shop_scr), C_CELL, 4);
+    lv_obj_set_pos(back, SHOP_ROW_X,
+                   SHOP_ROW_TOP + SG_WPN_COUNT * (SHOP_ROW_H + SHOP_ROW_GAP));
+    lv_obj_set_size(back, SHOP_ROW_W, SHOP_ROW_H);
+    lv_obj_set_style_border_width(back, 1, 0);
+    lv_obj_set_style_border_color(back, lv_color_hex(C_LANE_EDGE), 0);
+    s_shop_rows[SG_WPN_COUNT] = back;
+    lv_obj_t *back_label = make_label(back, &app_font_20, C_HUD_TEXT);
+    set_text(back_label, "返回暂停");
+    lv_obj_center(back_label);
+
+    lv_obj_t *hint = make_label(s_shop_scr, &app_font_16, C_HINT);
+    set_text(hint, "上/下 选择,确定 买/装");
+    lv_obj_set_pos(hint, 16, 219);
+
+    shop_clear_msg();
+    s_shop_cursor = cursor;
+    if (s_shop_cursor < 0) s_shop_cursor = 0;
+    if (s_shop_cursor >= SHOP_ITEMS) s_shop_cursor = SHOP_ITEMS - 1;
+    shop_refresh();
+    lv_screen_load(s_shop_scr);
+}
+
+// "金币不足"只在选中行停留一小会儿;没有提示时商店页不需要每拍碰 LVGL。
+static void shop_sync(uint16_t dt_ms)
+{
+    if (!s_shop_scr || s_shop_msg_ms == 0) return;
+    if (s_shop_msg_ms > dt_ms) {
+        s_shop_msg_ms = (uint16_t)(s_shop_msg_ms - dt_ms);
+        return;
+    }
+    shop_clear_msg();
+    shop_refresh();
 }
 
 static void over_destroy(void)
@@ -744,6 +892,7 @@ static void home_enter(void)
     play_destroy();
     over_destroy();
     pause_destroy();
+    shop_destroy();
     if (s_home_scr) {
         lv_obj_delete(s_home_scr);
         s_home_scr = NULL;
@@ -766,6 +915,7 @@ static void play_enter(bool fresh)
     play_destroy();
     over_destroy();
     pause_destroy();
+    shop_destroy();
     play_build();
     s_page = PAGE_PLAY;
 }
@@ -1025,8 +1175,6 @@ static void sync_fx(void)
         // 剩下的意思交给贴图本身去说。
         const bool text = (f->kind == SG_FX_DEATH || f->kind == SG_FX_CARD_FIRE ||
                            f->kind == SG_FX_CARD_HEAL);
-        const bool block = (f->kind == SG_FX_BUY || f->kind == SG_FX_EQUIP ||
-                            f->kind == SG_FX_DENY);
         uint32_t color = C_SELECT;
         const char *label = "";
         int16_t w = 0, h = 0;
@@ -1045,22 +1193,17 @@ static void sync_fx(void)
                 color = C_DEATH;
                 label = f->money >= 5 ? "+5" : "+2";
             }
-        } else if (block) {
-            color = (f->kind == SG_FX_BUY) ? C_PRICE :
-                    (f->kind == SG_FX_EQUIP ? C_SELECT : C_DENY);
-            w = 10;
-            h = 10;
         }
 
         if (fresh) {
             lv_image_set_src(img, art ? art : &spr_spark);
             show_obj(img, art != NULL);
-            show_obj(o, text || block);
-            if (text || block) {
+            show_obj(o, text);
+            if (text) {
                 lv_obj_set_size(o, w, h);
                 lv_obj_set_style_bg_color(o, lv_color_hex(color), 0);
-                // 飘字下面是尘团,底纹一盖就糊成一块板,所以只有色块是实心的。
-                lv_obj_set_style_bg_opa(o, text ? LV_OPA_TRANSP : LV_OPA_COVER, 0);
+                // 飘字下面是尘团,底纹一盖就糊成一块板,所以文字的底透明。
+                lv_obj_set_style_bg_opa(o, LV_OPA_TRANSP, 0);
                 lv_obj_set_style_text_color(o, lv_color_hex(color), 0);
                 set_text(o, label);
             }
@@ -1080,46 +1223,14 @@ static void sync_fx(void)
             // 火光是"火球中心列对齐枪口",其余特效是"整张画布居中于锚点"。
             lv_obj_set_x(img, x - ((f->kind == SG_FX_MUZZLE) ? SG_SPR_MUZZLE_FLASH_X
                                                              : SG_SPR_FX_HALF));
-            if (text || block) lv_obj_set_x(o, x - w / 2);
+            if (text) lv_obj_set_x(o, x - w / 2);
         }
         if (st->y != y) {
             st->y = y;
             lv_obj_set_y(img, y - SG_SPR_FX_HALF);
-            // 飘字坐在尘团上方,色块仍然居中于引擎给的那一格中心。
-            if (text || block) lv_obj_set_y(o, text ? y - h - 6 : y - h / 2);
+            // 飘字坐在尘团上方。
+            if (text) lv_obj_set_y(o, y - h - 6);
         }
-    }
-}
-
-static void sync_shop(void)
-{
-    const int cursor = s_game.focus == SG_FOCUS_SHOP ? (int)s_game.shop_cursor : -1;
-    for (int i = 0; i < SG_WPN_COUNT; i++) {
-        const sg_weapon_t weapon = (sg_weapon_t)i;
-        const sg_weapon_info_t *info = sg_weapon_info(weapon);
-        const uint8_t state = sg_shop_cell_state(&s_game, weapon);
-        const bool equipped = s_game.equipped == weapon;
-        const bool selected = (cursor == i);
-        // 光标、装备、拥有状态全压进一个字节:任何一个变了才重画这一格。
-        const uint16_t stamp = (uint16_t)(state | (equipped << 2) |
-                                         (selected << 3) |
-                                         ((state == 0) << 4));
-        if (s_cell_stamp[i] == stamp) continue;
-        s_cell_stamp[i] = stamp;
-
-        char text[TEXT_BYTES];
-        if (state == 2) snprintf(text, sizeof(text), equipped ? "已装备" : "已有");
-        else snprintf(text, sizeof(text), "$%u", info->price);
-        set_text(s_cell_price[i], text);
-
-        lv_obj_set_style_bg_color(s_cell[i], lv_color_hex(selected ? C_CELL_ON : C_CELL), 0);
-        lv_obj_set_style_border_color(s_cell[i],
-            lv_color_hex(selected ? C_SELECT : (equipped ? C_PRICE : C_LANE_EDGE)), 0);
-        lv_obj_set_style_border_width(s_cell[i], selected ? 2 : 1, 0);
-        lv_obj_set_style_text_color(s_cell_price[i],
-            lv_color_hex(state == 2 ? C_OWNED : (state == 1 ? C_PRICE : C_DENY)), 0);
-        lv_obj_set_style_text_color(s_cell_name[i],
-            lv_color_hex(state == 0 ? C_HINT : C_HUD_TEXT), 0);
     }
 }
 
@@ -1147,7 +1258,6 @@ static void render(void)
     sync_hazards();
     sync_cards();
     sync_fx();
-    sync_shop();
     sync_banner();
 }
 
@@ -1183,23 +1293,25 @@ static void over_key(const key_msg_t *msg)
 
 static void play_key(const key_msg_t *msg)
 {
-    if (msg->btn == BSP_BTN_OK && msg->ev == BSP_BTN_LONG) {
-        // 暂停改整页:引擎冻结,战场页卸掉,回来时照引擎状态原地重画。
-        (void)sg_toggle_pause(&s_game);
-        play_destroy();
-        pause_build();
-        s_page = PAGE_PAUSE;
+    if (msg->btn != BSP_BTN_OK) {
+        if (msg->ev != BSP_BTN_CLICK) return;
+        if (msg->btn == BSP_BTN_UP) (void)sg_press_up(&s_game);
+        else if (msg->btn == BSP_BTN_DOWN) (void)sg_press_down(&s_game);
         return;
     }
-    if (msg->ev != BSP_BTN_CLICK) return;
-    if (msg->btn == BSP_BTN_UP) (void)sg_press_up(&s_game);
-    else if (msg->btn == BSP_BTN_DOWN) (void)sg_press_down(&s_game);
-    else if (msg->btn == BSP_BTN_OK) (void)sg_press_ok(&s_game);
+    // 确定键直接暂停:三键机里"长按"要盯 500ms,打到手忙时按下去只会被当抖动。
+    // 长按也认成同一件事,免得按住稍久反而什么都不会发生。
+    if (msg->ev != BSP_BTN_CLICK && msg->ev != BSP_BTN_LONG) return;
+    // 暂停改整页:引擎冻结,战场页卸掉,回来时照引擎状态原地重画。
+    (void)sg_toggle_pause(&s_game);
+    play_destroy();
+    pause_build(0);
+    s_page = PAGE_PAUSE;
 }
 
 static void pause_key(const key_msg_t *msg)
 {
-    if (msg->ev != BSP_BTN_CLICK) return;   // 长按在暂停页不当"继续",免得和进页手势撞车
+    if (msg->ev != BSP_BTN_CLICK) return;   // 暂停页只认短按:进页那次按压的 LONG 不该被当"继续"
     if (msg->btn == BSP_BTN_UP) { pause_set_cursor(s_pause_cursor - 1); return; }
     if (msg->btn == BSP_BTN_DOWN) { pause_set_cursor(s_pause_cursor + 1); return; }
     if (msg->btn != BSP_BTN_OK) return;
@@ -1208,8 +1320,39 @@ static void pause_key(const key_msg_t *msg)
         pause_destroy();
         play_build();
         s_page = PAGE_PLAY;
+    } else if (s_pause_cursor == 1) {
+        // 商店只在这里进:引擎保持暂停,购物期间僵尸和子弹都不动。
+        pause_destroy();
+        shop_build((int)s_game.equipped);
+        s_page = PAGE_SHOP;
     } else {
         home_enter();
+    }
+}
+
+static void shop_key(const key_msg_t *msg)
+{
+    if (msg->ev != BSP_BTN_CLICK) return;
+    if (msg->btn == BSP_BTN_UP) { shop_set_cursor(s_shop_cursor - 1); return; }
+    if (msg->btn == BSP_BTN_DOWN) { shop_set_cursor(s_shop_cursor + 1); return; }
+    if (msg->btn != BSP_BTN_OK) return;
+
+    if (s_shop_cursor == SG_WPN_COUNT) {
+        // 回到暂停页,光标停在"商店"上,想再买一把不用重新找位置。
+        shop_destroy();
+        pause_build(1);
+        s_page = PAGE_PAUSE;
+        return;
+    }
+
+    const sg_shop_result_t result = sg_shop_apply(&s_game, (sg_weapon_t)s_shop_cursor);
+    if (result == SG_SHOP_DENIED) {
+        s_shop_msg_row = (int8_t)s_shop_cursor;
+        s_shop_msg_ms = SHOP_MSG_MS;
+        shop_refresh();
+    } else if (result != SG_SHOP_NONE) {
+        shop_clear_msg();
+        shop_refresh();   // 钱和"已装备"当场刷新,不用退出商店才看得到
     }
 }
 
@@ -1229,6 +1372,7 @@ static void shooter_task(void *arg)
             while (have_key) {
                 if (s_page == PAGE_HOME) home_key(&msg);
                 else if (s_page == PAGE_PAUSE) pause_key(&msg);
+                else if (s_page == PAGE_SHOP) shop_key(&msg);
                 else if (s_page == PAGE_OVER) over_key(&msg);
                 else play_key(&msg);
                 have_key = xQueueReceive(s_keys, &msg, 0) == pdTRUE;
@@ -1256,6 +1400,8 @@ static void shooter_task(void *arg)
                 if (s_over_flash_ms > dt_ms) s_over_flash_ms = (uint16_t)(s_over_flash_ms - dt_ms);
                 else s_over_flash_ms = 0;
                 over_sync();
+            } else if (s_page == PAGE_SHOP) {
+                shop_sync(dt_ms);
             }
             bsp_lvgl_unlock();
         }
@@ -1312,6 +1458,6 @@ esp_err_t app_shooter_start(void)
         s_keys = NULL;
         return ESP_ERR_NO_MEM;
     }
-    ESP_LOGI(TAG, "就绪:上/下换车道,最下车道再往下进商店,确定买枪或换枪,长按确定暂停");
+    ESP_LOGI(TAG, "就绪:上/下换车道,按确定暂停;暂停页进商店买枪换枪");
     return ESP_OK;
 }

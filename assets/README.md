@@ -98,9 +98,9 @@ Store reusable source images and generated display assets in `images/`.
 | [`images/readme-hardware-specs.png`](images/readme-hardware-specs.png) | 2172 × 724, PNG RGBA | Optional technical infographic retained as a reference asset; it is no longer used as the homepage hero. Generated for this repository with the built-in image generation tool on 2026-09-17; the six labels and values were checked against the documented hardware contract. |
 | [`images/logo-wordmark.png`](images/logo-wordmark.png) | 1648 × 336, PNG RGBA | Transparent black wordmark extracted from the repository's original `images/logo.png`; embedded in both project README files for light backgrounds. |
 | [`images/logo-wordmark-dark.png`](images/logo-wordmark-dark.png) | 1648 × 336, PNG RGBA | White version of the extracted wordmark, used by the README `<picture>` element when GitHub is in dark mode. |
-| [`images/shooter_sprites.c`](images/shooter_sprites.c) | 456,747-byte C source, 4,877 lines | Generated battlefield artwork for the lane-shooter application: 20 premultiplied ARGB8888 sprites, 71,496 bytes of pixel data. See [Shooter battlefield sprites](#shooter-battlefield-sprites). |
-| [`images/shooter_sprites.h`](images/shooter_sprites.h) | 2,688-byte header, 57 lines | The `extern` list for those sprites plus the four alignment macros the page offsets them by. |
-| [`images/shooter_sprites_preview.png`](images/shooter_sprites_preview.png) | 704 × 1496, PNG | 4× contact sheet: every sprite beside the rule that marks its engine draw box. Review artefact; not compiled in. |
+| [`images/shooter_sprites.c`](images/shooter_sprites.c) | 519,364-byte C source, 5,557 lines | Generated battlefield artwork for the lane-shooter application: 23 premultiplied ARGB8888 sprites, 81,272 bytes of pixel data. See [Shooter battlefield sprites](#shooter-battlefield-sprites). |
+| [`images/shooter_sprites.h`](images/shooter_sprites.h) | 2,975-byte header, 63 lines | The `extern` list for those sprites plus the four alignment macros the page offsets them by. |
+| [`images/shooter_sprites_preview.png`](images/shooter_sprites_preview.png) | 704 × 1892, PNG | 4× contact sheet: every sprite beside the rule that marks its engine draw box. Review artefact; not compiled in. |
 | [`images/shooter_battlefield_preview.png`](images/shooter_battlefield_preview.png) | 640 × 480, PNG | 2× mock of the real 320 × 240 battlefield, composed with the geometry the page uses. Review artefact; not compiled in. |
 
 - Use descriptive names and document dimensions, pixel format, conversion steps, and destination.
@@ -119,10 +119,10 @@ produces everything:
 | --- | --- |
 | Generator | [`../tools/gen_shooter_sprites.py`](../tools/gen_shooter_sprites.py) — Python standard library only; no image editor or third-party pixel-art pack is involved |
 | Command | `python3 tools/gen_shooter_sprites.py`, run from the repository root; it rewrites both generated sources and both previews in one pass |
-| Output | 20 `const lv_image_dsc_t` symbols, all named `spr_*`: walk and hit frames for the normal zombie and the giant, one composite per equipped weapon (`spr_player_pistol` … `spr_player_gatling`), the house, the bullet, four effect canvases, and five shop icons |
+| Output | 23 `const lv_image_dsc_t` symbols, all named `spr_*`: walk and hit frames for the normal zombie and the giant, one composite per equipped weapon (`spr_player_pistol` … `spr_player_gatling`), the house, the bullet, four effect canvases, the barrel, two pickup cards, and five weapon icons for the shop page |
 | Pixel format | ARGB8888 stored premultiplied (`LV_IMAGE_FLAGS_PREMULTIPLIED`), `stride = width * 4`, `LV_COLOR_FORMAT_ARGB8888`, aligned with `LV_ATTRIBUTE_MEM_ALIGN` |
-| Flash cost | 71,496 bytes of `const` pixel data plus the descriptors; nothing is copied into RAM, which matters on the no-PSRAM ESP32-C3 |
-| Geometry | Canvas sizes are derived in the script from the same expressions as `main/shooter_game.h` (lane box, house box, player box, weapon-strip height), so artwork and collision boxes cannot drift apart silently |
+| Flash cost | 81,272 bytes of `const` pixel data plus the descriptors; nothing is copied into RAM, which matters on the no-PSRAM ESP32-C3 |
+| Geometry | Canvas sizes are derived in the script from the same expressions as `main/shooter_game.h` (lane box, house box, player box), so artwork and collision boxes cannot drift apart silently |
 | Destination | Compiled into the `main` component through `target_sources()` in `main/CMakeLists.txt`, with `assets/images` on its include path; the page code includes `shooter_sprites.h` |
 | License | Original artwork created for this repository; no third-party asset is embedded |
 

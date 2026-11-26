@@ -18,10 +18,9 @@
 // 关卡没有尽头,每 10 关是一个难度档:刷怪间隔 ×0.92、走得更快。血量另走一条更细的阶梯:
 // 每 3 关普通僵尸 +1 格血(3 血起步,封顶 9),巨人同阶梯 +2(6 血起步,封顶 18),
 // 所以开局两三枪一个、越往后越吃枪。报酬跟着血量一起涨:普通 2~5 元、巨人翻倍 4~10 元,
-// 免得后期一只九血僵尸还只值两元。钱当场就能花:
-// 最下车道再往下按一格,光标进入底部商店条,上/下浏览、OK 买枪或换枪,买完再往上回车阵;
-// 商店打开时战斗不暂停,枪继续开火,所以"边打边买"是有意为之而不是漏洞。
-// 长按 OK 暂停整局(计时器一并冻住)。
+// 免得后期一只九血僵尸还只值两元。钱随时能花:按确定暂停整局(计时器一并冻住),
+// 在暂停页进商店,上/下选枪、OK 买新枪或换已拥有的枪。商店只在暂停里开着,
+// 所以购物时战斗是停的,不必一边躲僵尸一边翻菜单。
 // 存档有两份,都在游戏结束时自动落盘:
 //   断点快照 = 关卡 + 金钱 + 已购武器 + 当前装备 + 本局成绩(击杀、累计金币),
 //            主页据此决定显示"继续游戏"还是"新游戏";死亡后"再来一局"按它保留关卡与金币。
@@ -36,11 +35,12 @@
 #define SG_FIELD_W         320
 #define SG_FIELD_H         240
 #define SG_HUD_H            24   // 顶部:左上金钱、中间关卡、右上血量
-#define SG_SHOP_H           60   // 底部:五个武器格(图标 + 名字 + 价格三行)
-#define SG_SHOP_TOP     (SG_FIELD_H - SG_SHOP_H)
+// 底部武器条已经撤掉,买枪换枪都挪进暂停里的商店页;车道直接用满剩下的高度。
+// 底边留 4px 余量,免得最下一道的角色贴到屏幕边缘。
+#define SG_FIELD_BOTTOM (SG_FIELD_H - 4)
 #define SG_LANE_TOP     (SG_HUD_H + 4)
 #define SG_LANE_COUNT        3
-#define SG_LANE_H         ((SG_SHOP_TOP - 4 - SG_LANE_TOP) / SG_LANE_COUNT)
+#define SG_LANE_H         ((SG_FIELD_BOTTOM - SG_LANE_TOP) / SG_LANE_COUNT)
 
 // 家在左边界,小人站在家右边一格;僵尸只要蹭到这两条线就算"碰到"。
 #define SG_HOUSE_X           4
@@ -101,11 +101,6 @@ typedef enum {
 } sg_over_cause_t;
 
 typedef enum {
-    SG_FOCUS_FIELD = 0,  // 上/下 = 换车道
-    SG_FOCUS_SHOP,       // 上/下 = 浏览商店条,OK = 买或换
-} sg_focus_t;
-
-typedef enum {
     SG_WPN_PISTOL = 0,   // 手枪:开局就有,1 点伤害
     SG_WPN_RIFLE,        // 步枪:50 元,2 点伤害
     SG_WPN_AK47,         // AK-47:100 元,4 点伤害
@@ -114,8 +109,16 @@ typedef enum {
     SG_WPN_COUNT
 } sg_weapon_t;
 
+// 商店页按一下确定的结果:UI 据此更新行文案或提示"金币不足"。
+typedef enum {
+    SG_SHOP_NONE = 0,    // 什么都没变:手上就是这把
+    SG_SHOP_BOUGHT,      // 买下并当场换装
+    SG_SHOP_EQUIPPED,    // 换装一把已拥有的枪
+    SG_SHOP_DENIED,      // 钱不够,钱和拥有集合都不动
+} sg_shop_result_t;
+
 typedef struct {
-    const char *name;      // 商店条与 HUD 显示的中文武器名
+    const char *name;      // 商店页与 HUD 显示的中文武器名
     uint16_t price;        // 售价,0 表示开局就有
     uint8_t damage;        // 单发伤害
     uint16_t interval_ms;  // 自动开火间隔
@@ -173,9 +176,6 @@ typedef enum {
     SG_FX_LEAK,        // 僵尸走进老家:这一局当场结束
     SG_FX_HURT,        // 撞到小人:僵尸扣 1 格、滚筒扣 2 格,并消掉来犯的那一个
     SG_FX_LEVELUP,     // 一波清完,升关
-    SG_FX_BUY,         // 买枪成功(同时换装)
-    SG_FX_EQUIP,       // 换装已拥有的枪
-    SG_FX_DENY,        // 钱不够,商店条拒绝
     SG_FX_CARD_FIRE,   // 吃到火力卡:接下来 SG_FIRE_MS 内单发伤害翻倍
     SG_FX_CARD_HEAL,   // 吃到回血卡:+1 格血(满血时什么都不会加)
     SG_FX_KIND_COUNT
@@ -246,15 +246,13 @@ typedef struct {
 
 typedef struct {
     sg_phase_t phase;
-    sg_focus_t focus;
     bool paused;
-    bool save_dirty;           // 该写盘了:升关、买枪、结束都置位,由应用层消费后清零
+    bool save_dirty;           // 该写盘了:升关、买枪、换枪、结束都置位,由应用层消费后清零
     uint8_t level;
     uint16_t money;
     uint8_t hp;
     uint8_t owned_mask;
     sg_weapon_t equipped;      // 手上这把
-    sg_weapon_t shop_cursor;   // 商店条里亮着的那一格
     uint16_t kills;            // 本局总击杀,结算页显示用
     uint16_t money_earned;     // 本局累计"赚到"的金币:花掉不减少,和钱包是两个数
     sg_over_cause_t over_cause;// 为什么结束:血扣光 / 老家被破(结算页文案分两套)
@@ -313,21 +311,20 @@ void sg_new_game(sg_game_t *game);
 // (血回到满、本局击杀与累计金币清零)。这就是"下一局可以继续用金币"的入口。
 void sg_retry_run(sg_game_t *game);
 
-// 按键事件。上/下按 focus 分派到车道或商店光标。
+// 按键事件。上/下只换车道:商店整页搬进暂停页,车阵里不再有"按下去进商店"的入口。
 // 返回 false 表示这个事件在当前状态下没有产生任何状态变化(UI 可以不给反馈)。
 bool sg_press_up(sg_game_t *game);
 bool sg_press_down(sg_game_t *game);
-// 只在商店条里有意义:买得起就买并当场换装,已拥有就换装,钱不够给一次 DENY。
-// 车阵里 OK 什么都不做——三键下"误触买枪"比少一个快捷操作贵得多。
-bool sg_press_ok(sg_game_t *game);
-// 长按 OK:暂停/继续。GAME OVER 之后停不了(那已经不算一局)。
+// 商店页的确定键:买得起就买并当场换装,已拥有就换装,钱不够返回 DENIED。
+// UI 只在暂停页进的商店里调用,所以购物期间战斗是冻结的。
+sg_shop_result_t sg_shop_apply(sg_game_t *game, sg_weapon_t weapon);
+// 确定键:暂停/继续。GAME OVER 之后停不了(那已经不算一局)。
 bool sg_toggle_pause(sg_game_t *game);
 
 void sg_step(sg_game_t *game, uint16_t dt_ms);
 
 // ---- 查询与坐标(引擎与 UI 从同一处取值,避免两套判定) ----
 int16_t sg_lane_y(uint8_t lane);           // 该车道中心 y(px)
-int16_t sg_shop_cell_x(sg_weapon_t weapon); // 商店条该格中心 x(px),UI 高亮与引擎反馈同一坐标
 int16_t sg_player_y(const sg_game_t *game);
 bool sg_zombie_hits_player(const sg_zombie_t *zombie, const sg_game_t *game);
 bool sg_hazard_hits_player(const sg_hazard_t *hazard, const sg_game_t *game);
