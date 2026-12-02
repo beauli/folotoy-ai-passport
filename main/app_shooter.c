@@ -1265,8 +1265,8 @@ static void render(void)
 static void home_key(const key_msg_t *msg)
 {
     if (msg->ev != BSP_BTN_CLICK) return;
-    if (msg->btn == BSP_BTN_UP) home_set_cursor(s_home_cursor - 1);
-    else if (msg->btn == BSP_BTN_DOWN) home_set_cursor(s_home_cursor + 1);
+    if (msg->btn == BSP_BTN_UP) home_set_cursor(s_home_cursor + 1);
+    else if (msg->btn == BSP_BTN_DOWN) home_set_cursor(s_home_cursor - 1);
     else if (msg->btn == BSP_BTN_OK) {
         // 有存档时上格是"继续",下格是"新游戏";没存档就只有"新游戏"。
         play_enter(s_home_count < 2 || s_home_cursor == 1);
@@ -1276,8 +1276,8 @@ static void home_key(const key_msg_t *msg)
 static void over_key(const key_msg_t *msg)
 {
     if (msg->ev != BSP_BTN_CLICK) return;
-    if (msg->btn == BSP_BTN_UP) { over_set_cursor(s_over_cursor - 1); return; }
-    if (msg->btn == BSP_BTN_DOWN) { over_set_cursor(s_over_cursor + 1); return; }
+    if (msg->btn == BSP_BTN_UP) { over_set_cursor(s_over_cursor + 1); return; }
+    if (msg->btn == BSP_BTN_DOWN) { over_set_cursor(s_over_cursor - 1); return; }
     if (msg->btn != BSP_BTN_OK) return;
     if (s_over_cursor == 0) {
         // 再来一局走内存里的当前状态,不重读断点:关卡、金币、已买的枪原地保留,
@@ -1295,8 +1295,8 @@ static void play_key(const key_msg_t *msg)
 {
     if (msg->btn != BSP_BTN_OK) {
         if (msg->ev != BSP_BTN_CLICK) return;
-        if (msg->btn == BSP_BTN_UP) (void)sg_press_up(&s_game);
-        else if (msg->btn == BSP_BTN_DOWN) (void)sg_press_down(&s_game);
+        if (msg->btn == BSP_BTN_UP) (void)sg_press_down(&s_game);
+        else if (msg->btn == BSP_BTN_DOWN) (void)sg_press_up(&s_game);
         return;
     }
     // 确定键直接暂停:三键机里"长按"要盯 500ms,打到手忙时按下去只会被当抖动。
@@ -1312,8 +1312,8 @@ static void play_key(const key_msg_t *msg)
 static void pause_key(const key_msg_t *msg)
 {
     if (msg->ev != BSP_BTN_CLICK) return;   // 暂停页只认短按:进页那次按压的 LONG 不该被当"继续"
-    if (msg->btn == BSP_BTN_UP) { pause_set_cursor(s_pause_cursor - 1); return; }
-    if (msg->btn == BSP_BTN_DOWN) { pause_set_cursor(s_pause_cursor + 1); return; }
+    if (msg->btn == BSP_BTN_UP) { pause_set_cursor(s_pause_cursor + 1); return; }
+    if (msg->btn == BSP_BTN_DOWN) { pause_set_cursor(s_pause_cursor - 1); return; }
     if (msg->btn != BSP_BTN_OK) return;
     if (s_pause_cursor == 0) {
         (void)sg_toggle_pause(&s_game);
@@ -1333,8 +1333,8 @@ static void pause_key(const key_msg_t *msg)
 static void shop_key(const key_msg_t *msg)
 {
     if (msg->ev != BSP_BTN_CLICK) return;
-    if (msg->btn == BSP_BTN_UP) { shop_set_cursor(s_shop_cursor - 1); return; }
-    if (msg->btn == BSP_BTN_DOWN) { shop_set_cursor(s_shop_cursor + 1); return; }
+    if (msg->btn == BSP_BTN_UP) { shop_set_cursor(s_shop_cursor + 1); return; }
+    if (msg->btn == BSP_BTN_DOWN) { shop_set_cursor(s_shop_cursor - 1); return; }
     if (msg->btn != BSP_BTN_OK) return;
 
     if (s_shop_cursor == SG_WPN_COUNT) {
